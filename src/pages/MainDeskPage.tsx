@@ -161,6 +161,7 @@ export function MainDeskPage({
           <table className="w-full text-sm text-right">
             <thead className="bg-[#0a1424] text-slate-400 text-xs">
               <tr>
+                <th className="px-3 py-3 font-semibold w-14 text-center">#</th>
                 <th className="px-4 py-3 font-semibold">نام ورزشکار</th>
                 <th className="px-4 py-3 font-semibold">سانس</th>
                 <th className="px-4 py-3 font-semibold">ورود</th>
@@ -174,13 +175,18 @@ export function MainDeskPage({
             <tbody className="divide-y divide-[#152642]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-14 text-center text-slate-400 text-sm">
+                  <td colSpan={9} className="py-14 text-center text-slate-400 text-sm">
                     ترددی ثبت نشده است.
                   </td>
                 </tr>
               ) : (
-                filtered.map((row) => (
+                filtered.map((row, idx) => (
                   <tr key={row.id} className="hover:bg-[#0e1f38]/50 transition">
+                    <td className="px-3 py-3 text-center">
+                      <span className="inline-flex items-center justify-center min-w-7 px-2 py-0.5 rounded-lg bg-[#10203a] border border-[#1d3559] font-mono text-xs font-bold text-sky-300">
+                        {filtered.length - idx}
+                      </span>
+                    </td>
                     <td className="px-4 py-3 font-semibold text-slate-100">
                       {row.member_name || row.guest_name}
                     </td>

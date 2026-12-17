@@ -72,6 +72,7 @@ pub fn run() {
             app.manage(DbState {
                 conn: Mutex::new(conn),
                 db_path,
+                session_date: commands::today_str(),
             });
 
             let hub = SensorHub::new();

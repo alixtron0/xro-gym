@@ -6,6 +6,7 @@ use std::sync::Mutex;
 pub struct DbState {
     pub conn: Mutex<Connection>,
     pub db_path: PathBuf,
+    pub session_date: String,
 }
 
 pub fn hash_password(raw: &str) -> String {

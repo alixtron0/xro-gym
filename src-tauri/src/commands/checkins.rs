@@ -230,11 +230,11 @@ pub async fn handle_scan(
         let today = today_str();
         let now_t = now_time_str();
 
-        // Check if currently inside -> perform checkout & free locker!
+        // Check if currently inside (since app session start, survives past midnight) -> checkout & free locker!
         let open_checkin: Option<(i64, Option<i64>)> = conn
             .query_row(
-                "SELECT id, locker_number FROM checkins WHERE member_id = ?1 AND checkin_date = ?2 AND status = 'inside' ORDER BY id DESC LIMIT 1",
-                params![mid, today],
+                "SELECT id, locker_number FROM checkins WHERE member_id = ?1 AND checkin_date >= ?2 AND status = 'inside' ORDER BY id DESC LIMIT 1",
+                params![mid, &state.session_date],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok();
@@ -454,9 +454,8 @@ pub fn list_today_checkins(
     date: Option<String>,
 ) -> Result<Vec<CheckinRow>, String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
-    let target_date = date.unwrap_or_else(today_str);
-    let mut stmt = conn
-        .prepare(
+    let (sql, param_date) = if let Some(d) = date {
+        (
             "SELECT c.id, c.member_id, COALESCE(m.first_name || ' ' || m.last_name, c.guest_name),
                     c.guest_name, c.subscription_id, COALESCE(sn.title, 'سانس آزاد'),
                     c.locker_number, c.auth_type, c.card_number, c.checkin_date,
@@ -465,10 +464,24 @@ pub fn list_today_checkins(
              LEFT JOIN members m ON m.id = c.member_id
              LEFT JOIN sans sn ON sn.id = c.sans_id
              WHERE c.checkin_date = ?1 ORDER BY c.id DESC",
+            d,
         )
-        .map_err(|e| e.to_string())?;
+    } else {
+        (
+            "SELECT c.id, c.member_id, COALESCE(m.first_name || ' ' || m.last_name, c.guest_name),
+                    c.guest_name, c.subscription_id, COALESCE(sn.title, 'سانس آزاد'),
+                    c.locker_number, c.auth_type, c.card_number, c.checkin_date,
+                    c.enter_time, c.exit_time, c.sessions_left_after, c.status
+             FROM checkins c
+             LEFT JOIN members m ON m.id = c.member_id
+             LEFT JOIN sans sn ON sn.id = c.sans_id
+             WHERE c.checkin_date >= ?1 ORDER BY c.id DESC",
+            state.session_date.clone(),
+        )
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![target_date], |r| {
+        .query_map(params![param_date], |r| {
             Ok(CheckinRow {
                 id: r.get(0)?,
                 member_id: r.get(1)?,
