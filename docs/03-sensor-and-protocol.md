@@ -95,7 +95,7 @@ All packets share the exact same frame: `AB BA [Len:2B BE] [CmdH:1B] [CmdL:1B] [
 | `05 01` | 57 B | **EnterPeopleAthlete** | `CardId(4B) Commod(2B) Flags(2B) JalaliDateTime(10B) Remain(13B) MsgCode(1B) LcdName(16B)` | Allow entry, show locker/sessions/name on LCD, beep (**Live verified ✅**) |
 | `05 02` | 33 B | **ExitPeopleAthlete** | `CardId(4B) Commod(2B) GateState(2B) LcdName(16B)` | Confirm exit, show custom 16-byte Persian name on LCD |
 | `05 06` | 78 B | **SanceMenu** | `CardId(4B) 4x SanceTitle(16B) MsgCode(1B)` | Display 4-option session menu on LCD |
-| `06 01` | 21 B | **SendTime** | `DayOfWeek(1B) Hour(1B) Min(1B) Sec(1B) ...` | Sync PC clock to sensor |
+| `06 01` | 21 B | **SendTime** | `JalaliYYYYMMDD(8B digits) DayOfWeek(1B: Sat=1..Fri=7) Hour(1B) Min(1B) Sec(1B) XOR(1B)` | Sync PC clock & Jalali date to sensor (**Exact byte-for-byte match with Gym3**) |
 | `06 02` | var | **SendSetting** | Network + DeviceType + ClubLogo | Update sensor settings (**Live ACK `0A` verified ✅**) |
 | `06 05` | 11 B | **SetCommod** | `CommodNumber(2B BE)` | Assign / trigger locker number |
 | `06 06` | 9 B | **DeleteAllCommod** | *(none)* | Clear all lockers on sensor |

@@ -778,6 +778,7 @@ if (-not $fw) {
                 }
             }
             if sent_any {
+                tokio::time::sleep(std::time::Duration::from_millis(550)).await;
                 if let Ok(conn) = state.conn.lock() {
                     let _ = conn.execute(
                         "UPDATE fingerprints SET synced_entrance = 1, synced_locker = 1 WHERE id = ?1",
@@ -865,6 +866,7 @@ pub async fn optimize_sensor_fingerprints(
             let pkt = build_delete_finger(*did as u16, card_ref as u32, slot as u16);
             let _ = hub.send_to_ip(dip, pkt).await;
         }
+        tokio::time::sleep(std::time::Duration::from_millis(550)).await;
         if let Ok(conn) = state.conn.lock() {
             let _ = conn.execute(
                 "UPDATE fingerprints SET synced_entrance = 0, synced_locker = 0 WHERE id = ?1",
@@ -879,6 +881,7 @@ pub async fn optimize_sensor_fingerprints(
             let pkt = build_upload_finger(*did as u16, card_ref as u32, slot as u16, &tpl);
             let _ = hub.send_to_ip(dip, pkt).await;
         }
+        tokio::time::sleep(std::time::Duration::from_millis(550)).await;
         if let Ok(conn) = state.conn.lock() {
             let _ = conn.execute(
                 "UPDATE fingerprints SET synced_entrance = 1, synced_locker = 1 WHERE id = ?1",
