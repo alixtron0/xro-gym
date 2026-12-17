@@ -5,7 +5,7 @@ use crate::models::{
     RegisterSubscriptionInput, SettleDebtInput, Subscription, Transaction,
 };
 use crate::protocol::{
-    build_delete_finger, build_no_operation, build_set_first_finger, build_set_second_finger,
+    build_delete_finger, build_set_first_finger, build_set_second_finger,
 };
 use crate::sensor::{PendingFingerEnroll, SensorHub};
 use chrono::{Duration, Local};
@@ -829,26 +829,12 @@ pub async fn start_finger_enroll(
 
 #[tauri::command]
 pub async fn cancel_finger_enroll(
-    state: State<'_, DbState>,
     hub: State<'_, SensorHub>,
 ) -> Result<String, String> {
-    let pending = hub.take_pending_enroll().await;
-    let (dev_id, dev_ip) = if let Some(p) = pending {
-        (p.device_id, p.device_ip)
-    } else {
-        let conn = state.conn.lock().map_err(|e| e.to_string())?;
-        let (did, dip): (i64, String) = conn
-            .query_row(
-                "SELECT id, ip FROM devices WHERE role = 'entrance' AND is_enabled = 1 LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap_or((9, "192.168.1.60".to_string()));
-        (did as u16, dip)
-    };
-    let cancel_pkt = build_no_operation(dev_id, 0);
-    let _ = hub.send_to_ip(&dev_ip, cancel_pkt).await;
-    Ok("ثبت اثر انگشت لغو شد".to_string())
+    // Gen1 sensor firmware has no cancel-enroll command (sending 07 05 during capture shows "unknown format").
+    // Clear pending state in app so any accidental scan is ignored while sensor returns to idle on its own.
+    hub.take_pending_enroll().await;
+    Ok("ثبت اثر انگشت در برنامه لغو شد (سنسور پس از چند ثانیه به حالت عادی برمی‌گردد)".to_string())
 }
 
 #[tauri::command]

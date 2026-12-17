@@ -4,6 +4,7 @@ import type {
   CheckinRow,
   DeviceConfig,
   FingerprintInfo,
+  GymSetupReport,
   Locker,
   MaliReport,
   Member,
@@ -163,4 +164,5 @@ export const api = {
   applyTemplate: (templateId: string, gymName: string) =>
     invoke<string>("apply_template", { templateId, gymName }),
   optimizeSensorFingerprints: () => invoke<string>("optimize_sensor_fingerprints"),
+  gymArrivalSetup: () => invoke<GymSetupReport>("gym_arrival_setup"),
 };

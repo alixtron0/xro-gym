@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Activity,
+  CheckCircle2,
   Cloud,
   Cpu,
   CreditCard,
@@ -11,6 +12,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  Rocket,
   Save,
   Sliders,
   Tag,
@@ -18,12 +20,14 @@ import {
   Volume2,
   Wrench,
   X,
+  XCircle,
 } from "lucide-react";
 import { api } from "../lib/api";
 import type {
   BankCard,
   DeviceConfig,
   FieldVisibility,
+  GymSetupReport,
   NetworkDiagReport,
   Plan,
   Sans,
@@ -67,6 +71,8 @@ export function SettingsPage({
 
   const [diag, setDiag] = useState<NetworkDiagReport | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
+  const [gymSetup, setGymSetup] = useState<GymSetupReport | null>(null);
+  const [gymSetupLoading, setGymSetupLoading] = useState(false);
 
   const [newBankCard, setNewBankCard] = useState("");
   const [editBankId, setEditBankId] = useState<number | null>(null);
@@ -179,6 +185,30 @@ export function SettingsPage({
                   تنظیم خودکار IP شبکه
                 </button>
                 <button
+                  disabled={gymSetupLoading}
+                  onClick={async () => {
+                    setGymSetupLoading(true);
+                    try {
+                      const rep = await api.gymArrivalSetup();
+                      setGymSetup(rep);
+                      onRefresh();
+                      onToast(
+                        rep.all_ok
+                          ? "راه‌اندازی و همگام‌سازی کامل باشگاه با موفقیت انجام شد"
+                          : "راه‌اندازی انجام شد — برخی موارد نیاز به بررسی دارند"
+                      );
+                    } catch (e) {
+                      onToast(String(e));
+                    } finally {
+                      setGymSetupLoading(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-l from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-lg shadow-sky-500/20 disabled:opacity-60"
+                >
+                  <Rocket className="w-4 h-4" />
+                  {gymSetupLoading ? "در حال راه‌اندازی باشگاه..." : "راه‌اندازی کامل در باشگاه (تک‌کلیک)"}
+                </button>
+                <button
                   onClick={async () => {
                     try {
                       onToast(await api.optimizeSensorFingerprints());
@@ -193,6 +223,52 @@ export function SettingsPage({
                 </button>
               </div>
             </div>
+
+            {gymSetup && (
+              <div
+                className={`rounded-2xl border p-4 space-y-2.5 text-xs ${
+                  gymSetup.all_ok
+                    ? "bg-emerald-500/10 border-emerald-500/35"
+                    : "bg-amber-500/10 border-amber-500/35"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-extrabold text-sm text-white">
+                    {gymSetup.all_ok
+                      ? "همه بخش‌های باشگاه آماده به کار هستند"
+                      : "گزارش راه‌اندازی باشگاه (موارد خطا را بررسی کنید):"}
+                  </span>
+                  <button
+                    onClick={() => setGymSetup(null)}
+                    className="text-slate-400 hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {gymSetup.steps.map((st, idx) => (
+                    <div
+                      key={idx}
+                      className={`flex items-start gap-2 rounded-xl px-3 py-2 border ${
+                        st.ok
+                          ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-200"
+                          : "bg-rose-500/15 border-rose-500/35 text-rose-200"
+                      }`}
+                    >
+                      {st.ok ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      )}
+                      <div>
+                        <div className="font-bold">{st.title}</div>
+                        <div className="opacity-90 mt-0.5">{st.detail}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {diag && (
               <div

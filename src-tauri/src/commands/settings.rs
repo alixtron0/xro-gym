@@ -1,7 +1,10 @@
 use crate::backup::perform_backup;
 use crate::db::{hash_password, DbState};
 use crate::models::{BankCard, DeviceConfig, NetworkDiagReport, Plan, Sans};
-use crate::protocol::{build_delete_finger, build_exit_packet, build_upload_finger};
+use crate::protocol::{
+    build_delete_finger, build_exit_packet, build_no_operation, build_send_time,
+    build_upload_finger,
+};
 use crate::sensor::SensorHub;
 use rusqlite::params;
 use serde_json::{Map, Value};
@@ -596,6 +599,207 @@ pub fn apply_template(
         let _ = conn.execute("INSERT INTO plans (title, sans_id, session_count, duration_days, price) VALUES ('هر روز ماهانه', ?1, 26, 30, 1250000)", params![s1]);
     }
     Ok(format!("قالب برای «{clean_name}» با موفقیت اعمال شد"))
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SetupStepResult {
+    pub title: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GymSetupReport {
+    pub all_ok: bool,
+    pub steps: Vec<SetupStepResult>,
+}
+
+#[tauri::command]
+pub async fn gym_arrival_setup(
+    state: State<'_, DbState>,
+    hub: State<'_, SensorHub>,
+) -> Result<GymSetupReport, String> {
+    let mut steps: Vec<SetupStepResult> = Vec::new();
+
+    // Step 1: Check & auto-configure 192.168.1.100 + firewall port 12345
+    let ps_net = r#"
+$hasIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq '192.168.1.100' }).Count -gt 0
+if (-not $hasIp) {
+  $if = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.Name -notmatch 'Loopback|vEthernet' } | Select-Object -First 1
+  if ($if) {
+    New-NetIPAddress -InterfaceIndex $if.ifIndex -IPAddress 192.168.1.100 -PrefixLength 24 -SkipAsSource $true -ErrorAction Stop | Out-Null
+    Write-Output "IP_ADDED:$($if.Name)"
+  } else {
+    Write-Error "کارت شبکه فعال یافت نشد"
+    exit 1
+  }
+} else {
+  Write-Output "IP_OK"
+}
+$fw = Get-NetFirewallRule -DisplayName 'XRO-GYM Sensor TCP 12345' -ErrorAction SilentlyContinue
+if (-not $fw) {
+  New-NetFirewallRule -DisplayName 'XRO-GYM Sensor TCP 12345' -Direction Inbound -Protocol TCP -LocalPort 12345 -Action Allow -ErrorAction SilentlyContinue | Out-Null
+}
+"#;
+    let net_out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", ps_net])
+        .output();
+    match net_out {
+        Ok(o) if o.status.success() => {
+            let txt = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            let msg = if txt.contains("IP_ADDED:") {
+                format!(
+                    "آی‌پی 192.168.1.100 روی کارت شبکه تنظیم و پورت 12345 باز شد ({})",
+                    txt.replace("IP_ADDED:", "")
+                )
+            } else {
+                "آی‌پی 192.168.1.100 و فایروال پورت 12345 آماده است".to_string()
+            };
+            steps.push(SetupStepResult {
+                title: "تنظیم شبکه و فایروال".to_string(),
+                ok: true,
+                detail: msg,
+            });
+        }
+        Ok(o) => {
+            let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            steps.push(SetupStepResult {
+                title: "تنظیم شبکه و فایروال".to_string(),
+                ok: false,
+                detail: if err.is_empty() {
+                    "نیاز به اجرای برنامه با دسترسی Administrator".to_string()
+                } else {
+                    err
+                },
+            });
+        }
+        Err(e) => {
+            steps.push(SetupStepResult {
+                title: "تنظیم شبکه و فایروال".to_string(),
+                ok: false,
+                detail: format!("خطا در اجرای دستور شبکه: {e}"),
+            });
+        }
+    }
+
+    // Step 2: Check enabled sensors (TCP connected + ping fallback)
+    let devices: Vec<(i64, String, String, String)> = {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT id, title, ip, role FROM devices WHERE is_enabled = 1 ORDER BY id ASC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        rows
+    };
+
+    let connected = hub.connected_ips().await;
+    let mut connected_devs: Vec<(i64, String, String, String)> = Vec::new();
+    for (did, title, ip, role) in &devices {
+        let role_fa = if role == "entrance" { "ورودی" } else { "کمد" };
+        if connected.contains(ip) {
+            connected_devs.push((*did, title.clone(), ip.clone(), role.clone()));
+            steps.push(SetupStepResult {
+                title: format!("سنسور {role_fa} ({ip})"),
+                ok: true,
+                detail: format!("«{title}» به سرور TCP متصل و آماده است"),
+            });
+        } else {
+            let ping_ok = Command::new("ping")
+                .args(["-n", "1", "-w", "600", ip])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            let detail = if ping_ok {
+                format!("پینگ {ip} برقرار است اما هنوز به پورت 12345 وصل نشده؛ ۱۰ ثانیه صبر کنید یا سنسور را ریستارت کنید")
+            } else {
+                format!("سنسور {ip} پاسخ پینگ نمی‌دهد؛ کابل شبکه، سوییچ یا برق دستگاه را بررسی کنید")
+            };
+            steps.push(SetupStepResult {
+                title: format!("سنسور {role_fa} ({ip})"),
+                ok: false,
+                detail,
+            });
+        }
+    }
+
+    // Step 3: Sync clock & handshake on all connected sensors
+    if connected_devs.is_empty() {
+        steps.push(SetupStepResult {
+            title: "تنظیم ساعت و همگام‌سازی سنسورها".to_string(),
+            ok: false,
+            detail: "هیچ سنسوری متصل نیست؛ پس از اتصال سنسورها دوباره کلیک کنید".to_string(),
+        });
+    } else {
+        for (did, _, ip, _) in &connected_devs {
+            let _ = hub.send_to_ip(ip, build_send_time(*did as u16)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+            let _ = hub.send_to_ip(ip, build_no_operation(*did as u16, 23)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+            let _ = hub.send_to_ip(ip, build_no_operation(*did as u16, 24)).await;
+        }
+        steps.push(SetupStepResult {
+            title: "تنظیم ساعت و همگام‌سازی اولیه".to_string(),
+            ok: true,
+            detail: format!("ساعت و پیام آماده به کار روی {} سنسور ارسال شد", connected_devs.len()),
+        });
+
+        // Step 4: Sync active unsynced fingerprints to connected sensors
+        let to_sync: Vec<(i64, i64, i64, Vec<u8>)> = {
+            let conn = state.conn.lock().map_err(|e| e.to_string())?;
+            let today = crate::commands::today_str();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT f.id, f.slot_id, f.card_ref, f.template FROM fingerprints f
+                     WHERE f.is_active = 1 AND (f.synced_entrance = 0 OR f.synced_locker = 0)
+                     AND EXISTS (
+                       SELECT 1 FROM subscriptions s WHERE s.member_id = f.member_id AND s.end_date >= ?1 AND s.remaining_sessions > 0
+                     ) LIMIT 100",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![today], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .map_err(|e| e.to_string())?
+                .flatten()
+                .collect();
+            rows
+        };
+
+        let mut synced_cnt = 0usize;
+        for (fp_id, slot, card_ref, tpl) in to_sync {
+            let mut sent_any = false;
+            for (did, _, ip, _) in &connected_devs {
+                let pkt = build_upload_finger(*did as u16, card_ref as u32, slot as u16, &tpl);
+                if hub.send_to_ip(ip, pkt).await.is_ok() {
+                    sent_any = true;
+                }
+            }
+            if sent_any {
+                if let Ok(conn) = state.conn.lock() {
+                    let _ = conn.execute(
+                        "UPDATE fingerprints SET synced_entrance = 1, synced_locker = 1 WHERE id = ?1",
+                        params![fp_id],
+                    );
+                }
+                synced_cnt += 1;
+            }
+        }
+        steps.push(SetupStepResult {
+            title: "همگام‌سازی اثر انگشت اعضا".to_string(),
+            ok: true,
+            detail: if synced_cnt == 0 {
+                "همه اثر انگشت‌های فعال از قبل همگام‌سازی شده‌اند".to_string()
+            } else {
+                format!("{synced_cnt} اثر انگشت فعال به سنسورهای متصل ارسال شد")
+            },
+        });
+    }
+
+    let all_ok = steps.iter().all(|s| s.ok);
+    Ok(GymSetupReport { all_ok, steps })
 }
 
 #[tauri::command]

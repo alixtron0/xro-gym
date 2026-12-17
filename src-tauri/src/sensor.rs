@@ -1,12 +1,13 @@
 use crate::db::DbState;
 use crate::protocol::{
-    build_no_operation, build_upload_finger, extract_next_frame, parse_finger_enroll_packet,
-    parse_packet,
+    build_no_operation, build_send_time, build_upload_finger, extract_next_frame,
+    parse_finger_enroll_packet, parse_packet,
 };
 use rusqlite::params;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -91,7 +92,8 @@ async fn handle_finger_enroll_frame(
         fp.template.len()
     );
 
-    // Always ACK sensor immediately with SendNoOperation(Ok=0) so LCD finishes cleanly
+    // Match Gym3's 500ms pacing before ACK so sensor UART finishes cleanly without "unknown format"
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let ack = build_no_operation(fp.device_id, 0);
     let _ = hub.send_to_ip(source_ip, ack).await;
 
@@ -170,6 +172,24 @@ async fn handle_finger_enroll_frame(
     );
 }
 
+async fn handle_sync_hello_frame(hub: &SensorHub, source_ip: &str, frame: &[u8]) {
+    if frame.len() < 9 {
+        return;
+    }
+    let device_id = u16::from_be_bytes([frame[6], frame[7]]);
+    println!("Sensor boot/sync hello from {source_ip} (dev={device_id})");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let _ = hub.send_to_ip(source_ip, build_send_time(device_id)).await;
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    let _ = hub
+        .send_to_ip(source_ip, build_no_operation(device_id, 23))
+        .await;
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    let _ = hub
+        .send_to_ip(source_ip, build_no_operation(device_id, 24))
+        .await;
+}
+
 pub fn start_sensor_server(app: AppHandle, hub: SensorHub, port: u16) {
     tauri::async_runtime::spawn(async move {
         let addr = format!("0.0.0.0:{port}");
@@ -236,6 +256,10 @@ pub fn start_sensor_server(app: AppHandle, hub: SensorHub, port: u16) {
                                         &frame,
                                     )
                                     .await;
+                                } else if frame[4] == 0x02 || frame[4] == 0x08 {
+                                    handle_sync_hello_frame(&hub_clone, &ip_clone, &frame).await;
+                                } else if frame[4] == 0x07 {
+                                    // Keepalive / NoOperation from sensor: ignore cleanly
                                 } else if let Some(parsed) = parse_packet(&frame) {
                                     if parsed.raw_cmd_high == 0x01 && parsed.raw_cmd_low == 0x00 {
                                         let _ = app_clone.emit("sensor-scan", parsed);

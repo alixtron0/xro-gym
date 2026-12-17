@@ -88,17 +88,34 @@ pub async fn handle_scan(
             }
         }
 
-        // Lookup member by card_number, virtual_card_id, or fingerprint slot_id
+        // Lookup member by card_number, fingerprints.card_ref, virtual_card_id, or fingerprints.slot_id
+        // Note: on finger match, Gen1 sensor sends the cardId passed to SetFirstFinger (card_number or virtual_card_id)
         let member_id: Option<i64> = if auth_type == "finger" {
             conn.query_row(
-                "SELECT member_id FROM fingerprints WHERE slot_id = ?1 AND is_active = 1 LIMIT 1",
+                "SELECT member_id FROM cards WHERE card_number = ?1 AND is_active = 1 LIMIT 1",
                 params![card_or_finger_id],
                 |r| r.get(0),
             )
             .ok()
             .or_else(|| {
                 conn.query_row(
+                    "SELECT member_id FROM fingerprints WHERE card_ref = ?1 AND is_active = 1 LIMIT 1",
+                    params![card_or_finger_id],
+                    |r| r.get(0),
+                )
+                .ok()
+            })
+            .or_else(|| {
+                conn.query_row(
                     "SELECT id FROM members WHERE virtual_card_id = ?1 LIMIT 1",
+                    params![card_or_finger_id],
+                    |r| r.get(0),
+                )
+                .ok()
+            })
+            .or_else(|| {
+                conn.query_row(
+                    "SELECT member_id FROM fingerprints WHERE slot_id = ?1 AND is_active = 1 LIMIT 1",
                     params![card_or_finger_id],
                     |r| r.get(0),
                 )

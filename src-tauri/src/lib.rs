@@ -116,6 +116,7 @@ pub fn run() {
             commands::settings::auto_fix_network,
             commands::settings::apply_template,
             commands::settings::optimize_sensor_fingerprints,
+            commands::settings::gym_arrival_setup,
             commands::migrate::import_legacy_json,
         ])
         .build(tauri::generate_context!())

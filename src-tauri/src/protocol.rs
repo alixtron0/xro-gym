@@ -312,3 +312,30 @@ pub fn build_no_operation(device_id: u16, msg_code: u8) -> Vec<u8> {
     pkt[9] = xor_checksum(&pkt[..9]);
     pkt
 }
+
+pub fn build_send_time(device_id: u16) -> Vec<u8> {
+    let now = Local::now();
+    // Persian week: Saturday=1, Sunday=2, ..., Friday=7
+    let dow: u8 = match now.weekday() {
+        chrono::Weekday::Sat => 1,
+        chrono::Weekday::Sun => 2,
+        chrono::Weekday::Mon => 3,
+        chrono::Weekday::Tue => 4,
+        chrono::Weekday::Wed => 5,
+        chrono::Weekday::Thu => 6,
+        chrono::Weekday::Fri => 7,
+    };
+    let mut pkt = vec![0u8; 21];
+    pkt[0] = 0xAB;
+    pkt[1] = 0xBA;
+    pkt[2..4].copy_from_slice(&21u16.to_be_bytes());
+    pkt[4] = 0x06;
+    pkt[5] = 0x01;
+    pkt[6..8].copy_from_slice(&device_id.to_be_bytes());
+    pkt[8] = dow;
+    pkt[9] = now.hour() as u8;
+    pkt[10] = now.minute() as u8;
+    pkt[11] = now.second() as u8;
+    pkt[12] = xor_checksum(&pkt[..12]);
+    pkt
+}

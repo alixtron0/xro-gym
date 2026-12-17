@@ -33,6 +33,8 @@ type PageId = "desk" | "members" | "lockers" | "notebook" | "mali" | "settings";
 export default function App() {
   const [page, setPage] = useState<PageId>("desk");
   const [settings, setSettings] = useState<SettingsMap | null>(null);
+  const settingsRef = useRef<SettingsMap | null>(null);
+  settingsRef.current = settings;
   const [sansList, setSansList] = useState<Sans[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [devices, setDevices] = useState<DeviceConfig[]>([]);
@@ -55,6 +57,8 @@ export default function App() {
     prefillCard?: number | null;
     alertReason?: string | null;
   }>({ open: false, memberId: null });
+  const profileModalRef = useRef(profileModal);
+  profileModalRef.current = profileModal;
   const [minimizedProfiles, setMinimizedProfiles] = useState<
     { key: string; label: string; memberId: number | null; prefillCard?: number | null; alertReason?: string | null }[]
   >([]);
@@ -66,6 +70,12 @@ export default function App() {
     title: string;
     onUnlock: () => void;
   } | null>(null);
+  const modalStateRef = useRef({ dropInOpen: false, hasPendingLock: false, hasEndSans: false });
+  modalStateRef.current = {
+    dropInOpen,
+    hasPendingLock: Boolean(pendingLock),
+    hasEndSans: Boolean(endSansModal),
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -115,7 +125,7 @@ export default function App() {
       api.listDevices().then(setDevices);
     });
 
-    // Hidden shortcut: hold Ctrl + X + Z and type 8787 -> unlock Dev Mode
+    // Global keyboard shortcuts + hidden Dev Mode (Ctrl + X + Z held + type 8787)
     const onKeyDown = (e: KeyboardEvent) => {
       const code = e.code.toLowerCase();
       heldKeysRef.current.add(code);
@@ -138,6 +148,51 @@ export default function App() {
             });
           }
         }
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (modalStateRef.current.hasPendingLock) {
+          e.preventDefault();
+          setPendingLock(null);
+          return;
+        }
+        if (modalStateRef.current.hasEndSans) {
+          e.preventDefault();
+          setEndSansModal(null);
+          return;
+        }
+        if (modalStateRef.current.dropInOpen) {
+          e.preventDefault();
+          api.cancelFingerEnroll().catch(() => {});
+          setDropInOpen(false);
+          return;
+        }
+        if (profileModalRef.current.open) {
+          e.preventDefault();
+          api.cancelFingerEnroll().catch(() => {});
+          setProfileModal({ open: false, memberId: null });
+          return;
+        }
+      }
+
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (!inInput && !e.ctrlKey && !e.altKey) {
+        if (e.key === "F1") { e.preventDefault(); navigate("desk"); }
+        else if (e.key === "F2") { e.preventDefault(); navigate("members"); }
+        else if (e.key === "F3") { e.preventDefault(); navigate("lockers"); }
+        else if (e.key === "F4") { e.preventDefault(); navigate("notebook"); }
+        else if (e.key === "F5") { e.preventDefault(); navigate("mali"); }
+        else if (e.key === "F6") { e.preventDefault(); navigate("settings"); }
+      }
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && code === "keyn") {
+        e.preventDefault();
+        setProfileModal({ open: true, memberId: null });
+      }
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && code === "keyd") {
+        e.preventDefault();
+        setDropInOpen(true);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -189,20 +244,51 @@ export default function App() {
     return () => clearInterval(timer);
   }, [sansList, checkins]);
 
+  const openScannedModal = (next: {
+    open: boolean;
+    memberId: number | null;
+    prefillCard?: number | null;
+    alertReason?: string | null;
+  }) => {
+    const cur = profileModalRef.current;
+    if (
+      cur.open &&
+      (cur.memberId !== next.memberId || cur.prefillCard !== next.prefillCard)
+    ) {
+      const key = `${cur.memberId ?? "new"}-${cur.prefillCard ?? Date.now()}`;
+      const label = cur.memberId
+        ? `عضو #${cur.memberId}`
+        : cur.prefillCard
+        ? `کارت ${cur.prefillCard}`
+        : "عضو جدید";
+      setMinimizedProfiles((prev) => [
+        ...prev.filter((x) => x.key !== key),
+        {
+          key,
+          label,
+          memberId: cur.memberId,
+          prefillCard: cur.prefillCard,
+          alertReason: cur.alertReason,
+        },
+      ]);
+    }
+    setProfileModal(next);
+  };
+
   const processScan = async (cardOrFingerId: number, authType: string, deviceId = 9) => {
     try {
       const res = await api.handleScan(cardOrFingerId, authType, deviceId);
       showToast(res.message);
       await loadAll();
       if (res.open_register) {
-        setProfileModal({
+        openScannedModal({
           open: true,
           memberId: null,
           prefillCard: res.card_number,
           alertReason: res.alert_reason,
         });
       } else if (res.open_profile && res.member_id) {
-        setProfileModal({
+        openScannedModal({
           open: true,
           memberId: res.member_id,
           alertReason: res.alert_reason,
@@ -214,11 +300,12 @@ export default function App() {
   };
 
   const navigate = (target: PageId) => {
-    if (!settings) {
+    const curSettings = settingsRef.current;
+    if (!curSettings) {
       setPage(target);
       return;
     }
-    const sec = settings.security;
+    const sec = curSettings.security;
     if (target === "mali" && sec.lock_mali) {
       setPendingLock({ title: "مالی", onUnlock: () => setPage("mali") });
       return;
@@ -410,7 +497,7 @@ export default function App() {
       </main>
 
       {toast && (
-        <div className="fixed bottom-5 left-5 z-50 rounded-2xl bg-[#0e1f38] text-sky-100 border border-sky-500/40 px-5 py-3 shadow-2xl text-sm font-semibold">
+        <div className="fixed bottom-5 left-5 z-[100] rounded-2xl bg-[#0e1f38] text-sky-50 border border-sky-400/60 px-5 py-3 shadow-2xl text-sm font-bold">
           {toast}
         </div>
       )}
@@ -492,6 +579,7 @@ export default function App() {
 
       {profileModal.open && settings && (
         <MemberProfileModal
+          key={`${profileModal.memberId ?? "new"}-${profileModal.prefillCard ?? ""}`}
           memberId={profileModal.memberId}
           prefillCardNumber={profileModal.prefillCard}
           alertReason={profileModal.alertReason}

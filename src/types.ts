@@ -252,6 +252,17 @@ export interface NetworkDiagReport {
   ok: boolean;
 }
 
+export interface SetupStepResult {
+  title: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface GymSetupReport {
+  all_ok: boolean;
+  steps: SetupStepResult[];
+}
+
 export type FieldVisibility = "required" | "optional" | "hidden";
 
 export interface SettingsMap {
