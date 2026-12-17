@@ -77,6 +77,7 @@ export function MemberProfileModal({
   const [isDev, setIsDev] = useState(false);
   const [cardNumber, setCardNumber] = useState<number | null>(prefillCardNumber ?? null);
   const [waitingForCard, setWaitingForCard] = useState(false);
+  const [waitingForFinger, setWaitingForFinger] = useState(false);
   const [fingerprints, setFingerprints] = useState<FingerprintInfo[]>([]);
   const [checkins, setCheckins] = useState<CheckinRow[]>([]);
   const [txs, setTxs] = useState<Transaction[]>([]);
@@ -179,13 +180,53 @@ export function MemberProfileModal({
     }
   };
 
+  useEffect(() => {
+    if (!waitingForFinger) return;
+    const unlisten = listen<{
+      member_id: number | null;
+      slot_id: number;
+      finger_index: number;
+      success: boolean;
+      message: string;
+    }>("finger-enrolled", async (ev) => {
+      if (member && ev.payload.member_id === member.id) {
+        setWaitingForFinger(false);
+        await loadMember(member.id);
+        onSaved();
+        onToast(ev.payload.message);
+      }
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
+  }, [waitingForFinger, member?.id]);
+
   const enrollFinger = async () => {
     if (!member) return;
     try {
+      setWaitingForFinger(true);
       onToast(await api.startFingerEnroll(member.id));
+    } catch (err) {
+      setWaitingForFinger(false);
+      onToast(String(err));
+    }
+  };
+
+  const cancelFinger = async () => {
+    setWaitingForFinger(false);
+    try {
+      onToast(await api.cancelFingerEnroll());
     } catch (err) {
       onToast(String(err));
     }
+  };
+
+  const handleClose = () => {
+    if (waitingForFinger) {
+      api.cancelFingerEnroll().catch(() => {});
+      setWaitingForFinger(false);
+    }
+    onClose();
   };
 
   return (
@@ -278,7 +319,7 @@ export function MemberProfileModal({
               <Minus className="w-4 h-4" />
             </button>
             <button
-              onClick={onClose}
+              onClick={handleClose}
               className="p-2 rounded-xl hover:bg-[#132440] text-slate-400 transition"
             >
               <X className="w-5 h-5" />
@@ -482,19 +523,38 @@ export function MemberProfileModal({
 
               {member && (
                 <div className="rounded-xl border border-[#1a2e4d] bg-[#0a1424] p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
                       <Fingerprint className="w-4 h-4 text-sky-400" />
                       اثر انگشت‌های ثبت‌شده ({fingerprints.length})
                     </span>
-                    <button
-                      type="button"
-                      onClick={enrollFinger}
-                      className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold"
-                    >
-                      ثبت اثر انگشت جدید
-                    </button>
+                    {waitingForFinger ? (
+                      <button
+                        type="button"
+                        onClick={cancelFinger}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        لغو ثبت اثر انگشت
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={enrollFinger}
+                        className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold"
+                      >
+                        ثبت اثر انگشت جدید
+                      </button>
+                    )}
                   </div>
+                  {waitingForFinger && (
+                    <div className="flex items-center justify-between gap-3 rounded-xl bg-sky-500/15 border border-sky-500/40 px-3.5 py-2.5 text-xs text-sky-200 animate-pulse">
+                      <div className="flex items-center gap-2 font-semibold">
+                        <Fingerprint className="w-4 h-4 text-sky-400 shrink-0" />
+                        <span>در انتظار ثبت اثر انگشت... انگشت را روی سنسور قرار دهید</span>
+                      </div>
+                    </div>
+                  )}
                   {fingerprints.length === 0 ? (
                     <p className="text-xs text-slate-500">اثر انگشتی ثبت نشده است.</p>
                   ) : (

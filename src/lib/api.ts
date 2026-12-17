@@ -32,6 +32,7 @@ export const api = {
   detachCard: (memberId: number) => invoke<Member>("detach_card", { memberId }),
   startFingerEnroll: (memberId: number) =>
     invoke<string>("start_finger_enroll", { memberId }),
+  cancelFingerEnroll: () => invoke<string>("cancel_finger_enroll"),
   listMemberFingerprints: (memberId: number) =>
     invoke<FingerprintInfo[]>("list_member_fingerprints", { memberId }),
   deleteMemberFingerprint: (fingerprintId: number) =>

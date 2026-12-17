@@ -10,8 +10,67 @@ pub struct ParsedScanPacket {
     pub raw_cmd_low: u8,
 }
 
+#[derive(Debug, Clone)]
+pub struct ParsedFingerEnrollPacket {
+    pub device_id: u16,
+    pub finger_index: u8,
+    pub slot_id: i64,
+    pub template: Vec<u8>,
+}
+
 pub fn xor_checksum(data: &[u8]) -> u8 {
     data.iter().fold(0u8, |acc, &b| acc ^ b)
+}
+
+pub fn extract_next_frame(acc: &mut Vec<u8>) -> Option<Vec<u8>> {
+    loop {
+        let start = acc.windows(2).position(|w| w == [0xAB, 0xBA]);
+        match start {
+            None => {
+                if acc.last() == Some(&0xAB) {
+                    acc.drain(..acc.len() - 1);
+                } else {
+                    acc.clear();
+                }
+                return None;
+            }
+            Some(pos) if pos > 0 => {
+                acc.drain(..pos);
+            }
+            _ => {}
+        }
+        if acc.len() < 4 {
+            return None;
+        }
+        let pkt_len = u16::from_be_bytes([acc[2], acc[3]]) as usize;
+        if pkt_len < 9 || pkt_len > 2048 {
+            acc.drain(..1);
+            continue;
+        }
+        if acc.len() < pkt_len {
+            return None;
+        }
+        return Some(acc.drain(..pkt_len).collect());
+    }
+}
+
+pub fn parse_finger_enroll_packet(buf: &[u8]) -> Option<ParsedFingerEnrollPacket> {
+    if buf.len() < 524 || buf[0] != 0xAB || buf[1] != 0xBA {
+        return None;
+    }
+    if buf[4] != 0x03 {
+        return None;
+    }
+    let device_id = u16::from_be_bytes([buf[6], buf[7]]);
+    let finger_index = if buf[5] == 0x02 { 2 } else { 1 };
+    let slot_id = ((buf[23] as i64) << 8) | (buf[24] as i64);
+    let template = buf[25..523].to_vec();
+    Some(ParsedFingerEnrollPacket {
+        device_id,
+        finger_index,
+        slot_id,
+        template,
+    })
 }
 
 pub fn parse_packet(buf: &[u8]) -> Option<ParsedScanPacket> {
@@ -192,6 +251,19 @@ pub fn build_set_first_finger(device_id: u16, card_id: u32) -> Vec<u8> {
     pkt[2..4].copy_from_slice(&13u16.to_be_bytes());
     pkt[4] = 0x0A;
     pkt[5] = 0x01;
+    pkt[6..8].copy_from_slice(&device_id.to_be_bytes());
+    pkt[8..12].copy_from_slice(&card_id.to_be_bytes());
+    pkt[12] = xor_checksum(&pkt[..12]);
+    pkt
+}
+
+pub fn build_set_second_finger(device_id: u16, card_id: u32) -> Vec<u8> {
+    let mut pkt = vec![0u8; 13];
+    pkt[0] = 0xAB;
+    pkt[1] = 0xBA;
+    pkt[2..4].copy_from_slice(&13u16.to_be_bytes());
+    pkt[4] = 0x0A;
+    pkt[5] = 0x02;
     pkt[6..8].copy_from_slice(&device_id.to_be_bytes());
     pkt[8..12].copy_from_slice(&card_id.to_be_bytes());
     pkt[12] = xor_checksum(&pkt[..12]);

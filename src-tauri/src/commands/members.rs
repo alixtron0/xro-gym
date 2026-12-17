@@ -4,8 +4,10 @@ use crate::models::{
     CheckinRow, FingerprintInfo, Member, MemberInput, MemberQuery, PaginatedMembers,
     RegisterSubscriptionInput, SettleDebtInput, Subscription, Transaction,
 };
-use crate::protocol::{build_delete_finger, build_set_first_finger};
-use crate::sensor::SensorHub;
+use crate::protocol::{
+    build_delete_finger, build_no_operation, build_set_first_finger, build_set_second_finger,
+};
+use crate::sensor::{PendingFingerEnroll, SensorHub};
 use chrono::{Duration, Local};
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -779,13 +781,21 @@ pub async fn start_finger_enroll(
     hub: State<'_, SensorHub>,
     member_id: i64,
 ) -> Result<String, String> {
-    let (card_ref, dev_id, dev_ip) = {
+    let (card_ref, finger_index, dev_id, dev_ip) = {
         let conn = state.conn.lock().map_err(|e| e.to_string())?;
         let member = query_member_by_id(&conn, member_id)?;
         let card_ref = member
             .card_number
             .or(member.virtual_card_id)
             .unwrap_or(900_000 + member_id);
+        let existing_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM fingerprints WHERE member_id = ?1 AND is_active = 1",
+                params![member_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let finger_index = if existing_count == 0 { 1 } else { 2 };
         let (dev_id, dev_ip): (i64, String) = conn
             .query_row(
                 "SELECT id, ip FROM devices WHERE role = 'entrance' AND is_enabled = 1 LIMIT 1",
@@ -793,12 +803,52 @@ pub async fn start_finger_enroll(
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap_or((9, "192.168.1.60".to_string()));
-        (card_ref, dev_id, dev_ip)
+        (card_ref, finger_index, dev_id, dev_ip)
     };
 
-    let pkt = build_set_first_finger(dev_id as u16, card_ref as u32);
-    hub.send_to_ip(&dev_ip, pkt).await?;
-    Ok(format!("فرمان ثبت اثر انگشت به سنسور {dev_ip} ارسال شد"))
+    hub.set_pending_enroll(Some(PendingFingerEnroll {
+        member_id: Some(member_id),
+        card_ref,
+        finger_index,
+        device_id: dev_id as u16,
+        device_ip: dev_ip.clone(),
+    }))
+    .await;
+
+    let pkt = if finger_index == 1 {
+        build_set_first_finger(dev_id as u16, card_ref as u32)
+    } else {
+        build_set_second_finger(dev_id as u16, card_ref as u32)
+    };
+    if let Err(e) = hub.send_to_ip(&dev_ip, pkt).await {
+        hub.set_pending_enroll(None).await;
+        return Err(e);
+    }
+    Ok(format!("در انتظار ثبت اثر انگشت روی سنسور {dev_ip}..."))
+}
+
+#[tauri::command]
+pub async fn cancel_finger_enroll(
+    state: State<'_, DbState>,
+    hub: State<'_, SensorHub>,
+) -> Result<String, String> {
+    let pending = hub.take_pending_enroll().await;
+    let (dev_id, dev_ip) = if let Some(p) = pending {
+        (p.device_id, p.device_ip)
+    } else {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        let (did, dip): (i64, String) = conn
+            .query_row(
+                "SELECT id, ip FROM devices WHERE role = 'entrance' AND is_enabled = 1 LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or((9, "192.168.1.60".to_string()));
+        (did as u16, dip)
+    };
+    let cancel_pkt = build_no_operation(dev_id, 0);
+    let _ = hub.send_to_ip(&dev_ip, cancel_pkt).await;
+    Ok("ثبت اثر انگشت لغو شد".to_string())
 }
 
 #[tauri::command]

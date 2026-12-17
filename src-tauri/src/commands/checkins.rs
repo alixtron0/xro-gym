@@ -6,7 +6,7 @@ use crate::protocol::{
     build_delete_finger, build_enter_packet, build_exit_packet, build_no_operation,
     build_set_commod_packet, build_set_first_finger,
 };
-use crate::sensor::SensorHub;
+use crate::sensor::{PendingFingerEnroll, SensorHub};
 use chrono::Datelike;
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -548,8 +548,19 @@ pub async fn start_drop_in_finger_enroll(
     };
 
     let card_ref = (950_000 + slot) as u32;
+    hub.set_pending_enroll(Some(PendingFingerEnroll {
+        member_id: None,
+        card_ref: card_ref as i64,
+        finger_index: 1,
+        device_id: dev_id as u16,
+        device_ip: dev_ip.clone(),
+    }))
+    .await;
     let pkt = build_set_first_finger(dev_id as u16, card_ref);
-    hub.send_to_ip(&dev_ip, pkt).await?;
+    if let Err(e) = hub.send_to_ip(&dev_ip, pkt).await {
+        hub.set_pending_enroll(None).await;
+        return Err(e);
+    }
     Ok(slot)
 }
 

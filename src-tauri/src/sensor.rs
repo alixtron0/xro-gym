@@ -1,8 +1,13 @@
-use crate::protocol::parse_packet;
+use crate::db::DbState;
+use crate::protocol::{
+    build_no_operation, build_upload_finger, extract_next_frame, parse_finger_enroll_packet,
+    parse_packet,
+};
+use rusqlite::params;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, RwLock};
@@ -13,15 +18,35 @@ pub struct SensorStatusEvent {
     pub connected: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct PendingFingerEnroll {
+    pub member_id: Option<i64>,
+    pub card_ref: i64,
+    pub finger_index: i64,
+    pub device_id: u16,
+    pub device_ip: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FingerEnrolledEvent {
+    pub member_id: Option<i64>,
+    pub slot_id: i64,
+    pub finger_index: i64,
+    pub success: bool,
+    pub message: String,
+}
+
 #[derive(Clone)]
 pub struct SensorHub {
     pub clients: Arc<RwLock<HashMap<String, mpsc::UnboundedSender<Vec<u8>>>>>,
+    pub pending_enroll: Arc<RwLock<Option<PendingFingerEnroll>>>,
 }
 
 impl SensorHub {
     pub fn new() -> Self {
         Self {
             clients: Arc::new(RwLock::new(HashMap::new())),
+            pending_enroll: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -37,6 +62,112 @@ impl SensorHub {
     pub async fn connected_ips(&self) -> Vec<String> {
         self.clients.read().await.keys().cloned().collect()
     }
+
+    pub async fn set_pending_enroll(&self, pending: Option<PendingFingerEnroll>) {
+        let mut lock = self.pending_enroll.write().await;
+        *lock = pending;
+    }
+
+    pub async fn take_pending_enroll(&self) -> Option<PendingFingerEnroll> {
+        let mut lock = self.pending_enroll.write().await;
+        lock.take()
+    }
+}
+
+async fn handle_finger_enroll_frame(
+    app: &AppHandle,
+    hub: &SensorHub,
+    source_ip: &str,
+    frame: &[u8],
+) {
+    let Some(fp) = parse_finger_enroll_packet(frame) else {
+        return;
+    };
+    println!(
+        "Fingerprint enrolled from {source_ip}: dev={} slot={} idx={} bytes={}",
+        fp.device_id,
+        fp.slot_id,
+        fp.finger_index,
+        fp.template.len()
+    );
+
+    // Always ACK sensor immediately with SendNoOperation(Ok=0) so LCD finishes cleanly
+    let ack = build_no_operation(fp.device_id, 0);
+    let _ = hub.send_to_ip(source_ip, ack).await;
+
+    let pending = hub.take_pending_enroll().await;
+    let Some(pend) = pending else {
+        return;
+    };
+
+    let mut other_devices: Vec<(i64, String)> = Vec::new();
+    let mut fp_row_id: Option<i64> = None;
+
+    if let Some(state) = app.try_state::<DbState>() {
+        if let Ok(conn) = state.conn.lock() {
+            if let Some(mid) = pend.member_id {
+                let _ = conn.execute(
+                    "DELETE FROM fingerprints WHERE slot_id = ?1",
+                    params![fp.slot_id],
+                );
+                if conn
+                    .execute(
+                        "INSERT INTO fingerprints (member_id, slot_id, card_ref, template, finger_index, synced_entrance, synced_locker, is_active)
+                         VALUES (?1, ?2, ?3, ?4, ?5, 1, 0, 1)",
+                        params![mid, fp.slot_id, pend.card_ref, fp.template, pend.finger_index],
+                    )
+                    .is_ok()
+                {
+                    fp_row_id = Some(conn.last_insert_rowid());
+                }
+            }
+
+            if let Ok(mut stmt) = conn.prepare("SELECT id, ip FROM devices WHERE is_enabled = 1") {
+                if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
+                    for (did, dip) in rows.flatten() {
+                        if dip != source_ip {
+                            other_devices.push((did, dip));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut synced_other = false;
+    for (did, dip) in other_devices {
+        let upload_pkt = build_upload_finger(
+            did as u16,
+            pend.card_ref as u32,
+            fp.slot_id as u16,
+            &fp.template,
+        );
+        if hub.send_to_ip(&dip, upload_pkt).await.is_ok() {
+            synced_other = true;
+        }
+    }
+
+    if synced_other {
+        if let (Some(rid), Some(state)) = (fp_row_id, app.try_state::<DbState>()) {
+            if let Ok(conn) = state.conn.lock() {
+                let _ = conn.execute(
+                    "UPDATE fingerprints SET synced_locker = 1 WHERE id = ?1",
+                    params![rid],
+                );
+            }
+        }
+    }
+
+    let _ = app.emit(
+        "finger-enrolled",
+        FingerEnrolledEvent {
+            member_id: pend.member_id,
+            slot_id: fp.slot_id,
+            finger_index: pend.finger_index,
+            success: true,
+            message: format!("اثر انگشت با موفقیت ثبت شد (اسلات {})", fp.slot_id),
+        },
+    );
 }
 
 pub fn start_sensor_server(app: AppHandle, hub: SensorHub, port: u16) {
@@ -90,13 +221,25 @@ pub fn start_sensor_server(app: AppHandle, hub: SensorHub, port: u16) {
                 });
 
                 let mut buf = vec![0u8; 2048];
+                let mut acc: Vec<u8> = Vec::with_capacity(2048);
                 loop {
                     match reader.read(&mut buf).await {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            if let Some(parsed) = parse_packet(&buf[..n]) {
-                                if parsed.raw_cmd_high == 0x01 && parsed.raw_cmd_low == 0x00 {
-                                    let _ = app_clone.emit("sensor-scan", parsed);
+                            acc.extend_from_slice(&buf[..n]);
+                            while let Some(frame) = extract_next_frame(&mut acc) {
+                                if frame.len() >= 524 && frame[4] == 0x03 {
+                                    handle_finger_enroll_frame(
+                                        &app_clone,
+                                        &hub_clone,
+                                        &ip_clone,
+                                        &frame,
+                                    )
+                                    .await;
+                                } else if let Some(parsed) = parse_packet(&frame) {
+                                    if parsed.raw_cmd_high == 0x01 && parsed.raw_cmd_low == 0x00 {
+                                        let _ = app_clone.emit("sensor-scan", parsed);
+                                    }
                                 }
                             }
                         }

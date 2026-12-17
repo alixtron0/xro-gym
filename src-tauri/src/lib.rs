@@ -74,6 +74,7 @@ pub fn run() {
             commands::members::get_member_transactions,
             commands::members::get_member_checkins,
             commands::members::start_finger_enroll,
+            commands::members::cancel_finger_enroll,
             commands::members::list_member_fingerprints,
             commands::members::delete_member_fingerprint,
             commands::checkins::handle_scan,

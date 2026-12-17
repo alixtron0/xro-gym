@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { Fingerprint, Ticket, X } from "lucide-react";
 import { api } from "../lib/api";
 import { formatToman } from "../lib/format";
@@ -27,16 +28,48 @@ export function DropInModal({ defaultPrice, bankCards, onClose, onCreated }: Pro
 
   const total = paidPos + paidCash + paidC2c;
 
+  useEffect(() => {
+    if (!enrollingFinger) return;
+    const unlisten = listen<{
+      member_id: number | null;
+      slot_id: number;
+      success: boolean;
+      message: string;
+    }>("finger-enrolled", (ev) => {
+      if (ev.payload.member_id === null) {
+        setTempFingerSlot(ev.payload.slot_id);
+        setEnrollingFinger(false);
+        onCreated(ev.payload.message);
+      }
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
+  }, [enrollingFinger]);
+
   const enrollGuestFinger = async () => {
     setEnrollingFinger(true);
     try {
-      const slot = await api.startDropInFingerEnroll();
-      setTempFingerSlot(slot);
+      await api.startDropInFingerEnroll();
     } catch (err) {
+      setEnrollingFinger(false);
       onCreated(String(err));
-    } finally {
+    }
+  };
+
+  const cancelGuestFinger = async () => {
+    setEnrollingFinger(false);
+    try {
+      await api.cancelFingerEnroll();
+    } catch {}
+  };
+
+  const handleClose = () => {
+    if (enrollingFinger) {
+      api.cancelFingerEnroll().catch(() => {});
       setEnrollingFinger(false);
     }
+    onClose();
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -71,7 +104,7 @@ export function DropInModal({ defaultPrice, bankCards, onClose, onCreated }: Pro
             <Ticket className="w-5 h-5 text-sky-600" />
             <span>ثبت سانس آزاد</span>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg hover:bg-[#132440] text-slate-400">
+          <button onClick={handleClose} className="p-1 rounded-lg hover:bg-[#132440] text-slate-400">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -155,21 +188,33 @@ export function DropInModal({ defaultPrice, bankCards, onClose, onCreated }: Pro
 
           <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0e1f38] border border-sky-500/30 p-3">
             <div className="text-xs text-sky-200">
-              {tempFingerSlot ? (
-                <span>اثر انگشت موقت روی اسلات <strong>{tempFingerSlot}</strong> آماده شد (پس از خروج خودکار پاک می‌شود)</span>
+              {enrollingFinger ? (
+                <span className="animate-pulse font-semibold">در انتظار قرار دادن انگشت روی سنسور...</span>
+              ) : tempFingerSlot ? (
+                <span>اثر انگشت موقت روی اسلات <strong>{tempFingerSlot}</strong> ثبت شد (پس از خروج خودکار پاک می‌شود)</span>
               ) : (
                 <span>ثبت اثر انگشت موقت برای باز کردن کمد</span>
               )}
             </div>
-            <button
-              type="button"
-              disabled={enrollingFinger}
-              onClick={enrollGuestFinger}
-              className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
-            >
-              <Fingerprint className="w-4 h-4" />
-              <span>{tempFingerSlot ? "ثبت مجدد" : "ثبت انگشت موقت"}</span>
-            </button>
+            {enrollingFinger ? (
+              <button
+                type="button"
+                onClick={cancelGuestFinger}
+                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
+              >
+                <X className="w-4 h-4" />
+                <span>لغو</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={enrollGuestFinger}
+                className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
+              >
+                <Fingerprint className="w-4 h-4" />
+                <span>{tempFingerSlot ? "ثبت مجدد" : "ثبت انگشت موقت"}</span>
+              </button>
+            )}
           </div>
 
           <input
@@ -189,7 +234,7 @@ export function DropInModal({ defaultPrice, bankCards, onClose, onCreated }: Pro
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               className="px-4 rounded-xl bg-[#132440] hover:bg-[#223b66] text-slate-200 text-sm"
             >
               بستن
