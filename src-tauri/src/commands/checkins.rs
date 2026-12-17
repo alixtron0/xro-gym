@@ -12,6 +12,16 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 use tauri::State;
 
+fn time_in_range(now: &str, start: &str, end: &str) -> bool {
+    if end == "00:00" || end == "24:00" {
+        return now >= start;
+    }
+    if end < start {
+        return now >= start || now <= end;
+    }
+    now >= start && now <= end
+}
+
 fn allocate_locker(conn: &Connection, algorithm: &str, member_id: Option<i64>, guest_name: &str) -> Option<i64> {
     if algorithm == "manual" {
         return None;
@@ -351,7 +361,7 @@ pub async fn handle_scan(
             let eff_end = if is_thu && !thu_e.is_empty() { thu_e.as_str() } else { s_end.as_str() };
             let hhmm = now_hhmm();
 
-            let mut time_ok = cross_mode == "all" || (hhmm.as_str() >= eff_start && hhmm.as_str() <= eff_end);
+            let mut time_ok = cross_mode == "all" || time_in_range(&hhmm, eff_start, eff_end);
             if !time_ok && cross_mode == "custom" {
                 let extra_ids: Vec<i64> = serde_json::from_str(&other_ids_json).unwrap_or_default();
                 for oid in extra_ids {
@@ -362,7 +372,7 @@ pub async fn handle_scan(
                     ) {
                         let es = if is_thu && !ots.is_empty() { ots.as_str() } else { os.as_str() };
                         let ee = if is_thu && !ote.is_empty() { ote.as_str() } else { oe.as_str() };
-                        if hhmm.as_str() >= es && hhmm.as_str() <= ee {
+                        if time_in_range(&hhmm, es, ee) {
                             time_ok = true;
                             break;
                         }

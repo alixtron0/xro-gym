@@ -446,6 +446,26 @@ export function SettingsPage({
                   { value: "all", label: "مجاز در همه سانس‌ها" },
                 ]}
               />
+              <div className="md:col-span-5 grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-400 shrink-0">شروع پنجشنبه (اختیاری):</span>
+                  <input
+                    type="time"
+                    value={newSans.thu_start_time ?? ""}
+                    onChange={(e) => setNewSans({ ...newSans, thu_start_time: e.target.value })}
+                    className="flex-1 rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-400 shrink-0">پایان پنجشنبه (اختیاری):</span>
+                  <input
+                    type="time"
+                    value={newSans.thu_end_time ?? ""}
+                    onChange={(e) => setNewSans({ ...newSans, thu_end_time: e.target.value })}
+                    className="flex-1 rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
               <div className="md:col-span-5 flex gap-2">
                 <button
                   onClick={async () => {
@@ -495,8 +515,11 @@ export function SettingsPage({
                   <div>
                     <span className="font-bold text-slate-100">{s.title}</span>
                     <span className="text-slate-400 text-xs mr-3">
-                      {s.start_time} تا {s.end_time} •{" "}
-                      {s.allowed_gender === "male" ? "فقط آقا" : s.allowed_gender === "female" ? "فقط خانم" : "هر دو"} •{" "}
+                      {s.start_time} تا {s.end_time}
+                      {s.thu_start_time || s.thu_end_time
+                        ? ` (پنجشنبه: ${s.thu_start_time || s.start_time} تا ${s.thu_end_time || s.end_time})`
+                        : ""}{" "}
+                      • {s.allowed_gender === "male" ? "فقط آقا" : s.allowed_gender === "female" ? "فقط خانم" : "هر دو"} •{" "}
                       {s.cross_entry_mode === "all" ? "همه سانس‌ها" : "فقط همین سانس"}
                     </span>
                   </div>
