@@ -1,0 +1,981 @@
+import { useState } from "react";
+import {
+  Activity,
+  Cloud,
+  Cpu,
+  CreditCard,
+  DatabaseBackup,
+  Fingerprint,
+  KeyRound,
+  LayoutTemplate,
+  Lock,
+  Pencil,
+  Plus,
+  Save,
+  Sliders,
+  Tag,
+  Trash2,
+  Volume2,
+  Wrench,
+  X,
+} from "lucide-react";
+import { api } from "../lib/api";
+import type {
+  BankCard,
+  DeviceConfig,
+  FieldVisibility,
+  NetworkDiagReport,
+  Plan,
+  Sans,
+  SettingsMap,
+} from "../types";
+import { Checkbox, Select } from "../components/ui/Controls";
+
+interface Props {
+  settings: SettingsMap;
+  sansList: Sans[];
+  plans: Plan[];
+  devices: DeviceConfig[];
+  bankCards: BankCard[];
+  onRefresh: () => void;
+  onToast: (msg: string) => void;
+}
+
+export function SettingsPage({
+  settings,
+  sansList,
+  plans,
+  devices,
+  bankCards,
+  onRefresh,
+  onToast,
+}: Props) {
+  const [tab, setTab] = useState<
+    "sensors" | "sync" | "sans" | "prices" | "lockers" | "templates" | "security"
+  >("sensors");
+
+  const [prices, setPrices] = useState(settings.prices);
+  const [behavior, setBehavior] = useState(settings.behavior);
+  const [formFields, setFormFields] = useState(settings.form_fields);
+  const [security, setSecurity] = useState({
+    ...settings.security,
+    lock_desk_sans_filter: settings.security.lock_desk_sans_filter ?? false,
+  });
+  const [backup, setBackup] = useState(settings.backup);
+  const [syncCfg, setSyncCfg] = useState(settings.sync);
+  const [gymName, setGymName] = useState(settings.gym?.gym_name ?? "باشگاه XRO");
+
+  const [diag, setDiag] = useState<NetworkDiagReport | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+
+  const [newBankCard, setNewBankCard] = useState("");
+  const [editBankId, setEditBankId] = useState<number | null>(null);
+  const [editBankName, setEditBankName] = useState("");
+  const [editDevice, setEditDevice] = useState<DeviceConfig | null>(null);
+  const [newSans, setNewSans] = useState<Sans>({
+    id: 0,
+    title: "",
+    start_time: "08:00",
+    end_time: "22:00",
+    allowed_gender: "both",
+    cross_entry_mode: "same_only",
+    allowed_other_sans_ids: [],
+    is_active: true,
+  });
+
+  const [newPlan, setNewPlan] = useState<Plan>({
+    id: 0,
+    title: "",
+    sans_id: sansList[0]?.id ?? 1,
+    sans_title: "",
+    session_count: 12,
+    duration_days: 30,
+    price: 800000,
+    is_active: true,
+  });
+
+  const [oldPin, setOldPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+
+  const saveKey = async (key: string, val: unknown) => {
+    await api.saveSetting(key, val);
+    onToast("تنظیمات ذخیره شد");
+    onRefresh();
+  };
+
+  const runDiag = async () => {
+    setDiagLoading(true);
+    try {
+      setDiag(await api.diagnoseNetwork());
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  const runAutoFix = async () => {
+    try {
+      onToast(await api.autoFixNetwork());
+      runDiag();
+    } catch (e) {
+      onToast(String(e));
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-1.5 bg-[#0c1728] border border-[#192c4a] rounded-2xl p-2">
+        {[
+          { id: "sensors", label: "سنسورها و شبکه", icon: Cpu },
+          { id: "sans", label: "سانس‌ها", icon: Sliders },
+          { id: "prices", label: "شهریه و کارت بانکی", icon: Tag },
+          { id: "lockers", label: "کمد و فرم", icon: KeyRound },
+          { id: "templates", label: "قالب‌های آماده", icon: LayoutTemplate },
+          { id: "sync", label: "وب‌سرور", icon: Cloud },
+          { id: "security", label: "رمز و بکاپ", icon: Lock },
+        ].map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id as typeof tab)}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+              tab === t.id
+                ? "bg-sky-600 text-white"
+                : "text-slate-300 hover:bg-[#132440] hover:text-slate-100"
+            }`}
+          >
+            <t.icon className="w-4 h-4" />
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="rounded-2xl bg-[#0c1728] border border-[#192c4a] p-6 space-y-6">
+        {tab === "sensors" && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-slate-100 text-sm">
+                  لیست سنسورها (بوق بزنید و نقش هر دستگاه را مشخص کنید)
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  سرور TCP روی پورت {behavior.tcp_port} فعال است
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={runDiag}
+                  disabled={diagLoading}
+                  className="px-3.5 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Activity className="w-4 h-4" />
+                  تشخیص و عیب‌یابی شبکه
+                </button>
+                <button
+                  onClick={runAutoFix}
+                  className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Wrench className="w-4 h-4" />
+                  تنظیم خودکار IP شبکه
+                </button>
+                <button
+                  onClick={async () => {
+                    try {
+                      onToast(await api.optimizeSensorFingerprints());
+                    } catch (e) {
+                      onToast(String(e));
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Fingerprint className="w-4 h-4" />
+                  بهینه‌سازی حافظه سنسورها
+                </button>
+              </div>
+            </div>
+
+            {diag && (
+              <div
+                className={`rounded-2xl border p-4 space-y-2 text-xs ${
+                  diag.ok
+                    ? "bg-emerald-500/150/15 border-emerald-500/30 text-emerald-200"
+                    : "bg-amber-500/150/15 border-amber-500/30 text-amber-200"
+                }`}
+              >
+                <div className="font-bold text-sm">
+                  {diag.ok ? "شبکه و سنسورها سالم هستند" : "موارد نیازمند بررسی:"}
+                </div>
+                <div>IPهای سیستم: {diag.local_ips.join(" ، ") || "—"}</div>
+                <div>سنسورهای متصل: {diag.connected_sensors.join(" ، ") || "هیچ‌کدام"}</div>
+                <div>سنسورهای یافت‌شده در شبکه: {diag.discovered_ips.join(" ، ") || "هیچ‌کدام"}</div>
+                {diag.issues.map((iss, i) => (
+                  <div key={i} className="font-semibold text-rose-400">
+                    • {iss}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {devices.map((d) => (
+                <div key={d.id} className="rounded-2xl border border-[#1a2e4d] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-bold text-slate-100 text-sm">{d.title}</div>
+                      <div className="text-xs font-mono text-slate-400">
+                        {d.ip}:{d.port} (ID: {d.id})
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                        d.connected
+                          ? "bg-emerald-500/15 text-emerald-400"
+                          : "bg-rose-500/15 text-rose-400"
+                      }`}
+                    >
+                      {d.connected ? "متصل" : "قطع"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Select
+                      className="flex-1"
+                      value={d.role}
+                      onChange={async (role) => {
+                        await api.saveDevice({ ...d, role });
+                        onToast(`نقش دستگاه ${d.ip} ذخیره شد`);
+                        onRefresh();
+                      }}
+                      options={[
+                        { value: "entrance", label: "ورود / خروج / ثبت‌نام" },
+                        { value: "locker", label: "باز کردن کمدها" },
+                      ]}
+                    />
+                    <button
+                      onClick={async () => {
+                        try {
+                          onToast(await api.testSensorBeep(d.id, d.ip));
+                        } catch (e) {
+                          onToast(String(e));
+                        }
+                      }}
+                      className="px-3 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                      بوق
+                    </button>
+                    <button
+                      onClick={() => setEditDevice({ ...d })}
+                      title="ویرایش سنسور"
+                      className="p-2.5 rounded-xl bg-[#132440] hover:bg-[#1a2f52] text-sky-300"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={async () => {
+                        await api.deleteDevice(d.id);
+                        onToast(`سنسور ${d.title} حذف شد`);
+                        onRefresh();
+                      }}
+                      title="حذف سنسور"
+                      className="p-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {editDevice && (
+              <div className="rounded-2xl border border-sky-500/40 bg-[#0e1f38] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-sm text-sky-200">ویرایش مشخصات سنسور</span>
+                  <button onClick={() => setEditDevice(null)} className="text-slate-400 hover:text-white">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <input
+                    value={editDevice.title}
+                    onChange={(e) => setEditDevice({ ...editDevice, title: e.target.value })}
+                    placeholder="نام سنسور"
+                    className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                  />
+                  <input
+                    value={editDevice.ip}
+                    onChange={(e) => setEditDevice({ ...editDevice, ip: e.target.value })}
+                    placeholder="IP سنسور"
+                    className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm text-left font-mono"
+                  />
+                  <input
+                    type="number"
+                    value={editDevice.port}
+                    onChange={(e) => setEditDevice({ ...editDevice, port: Number(e.target.value) || 1500 })}
+                    placeholder="پورت"
+                    className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm text-left font-mono"
+                  />
+                </div>
+                <button
+                  onClick={async () => {
+                    await api.saveDevice(editDevice);
+                    setEditDevice(null);
+                    onToast("مشخصات سنسور ذخیره شد");
+                    onRefresh();
+                  }}
+                  className="px-5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold"
+                >
+                  ذخیره تغییرات سنسور
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === "sans" && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5 items-end bg-[#0a1424] p-4 rounded-2xl border border-[#192c4a]">
+              <input
+                value={newSans.title}
+                onChange={(e) => setNewSans({ ...newSans, title: e.target.value })}
+                placeholder="نام سانس"
+                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2.5 text-sm"
+              />
+              <input
+                type="time"
+                value={newSans.start_time}
+                onChange={(e) => setNewSans({ ...newSans, start_time: e.target.value })}
+                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2.5 text-sm"
+              />
+              <input
+                type="time"
+                value={newSans.end_time}
+                onChange={(e) => setNewSans({ ...newSans, end_time: e.target.value })}
+                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2.5 text-sm"
+              />
+              <Select
+                value={newSans.allowed_gender}
+                onChange={(v) => setNewSans({ ...newSans, allowed_gender: v })}
+                options={[
+                  { value: "both", label: "آقا و خانم" },
+                  { value: "male", label: "فقط آقا" },
+                  { value: "female", label: "فقط خانم" },
+                ]}
+              />
+              <Select
+                value={newSans.cross_entry_mode}
+                onChange={(v) => setNewSans({ ...newSans, cross_entry_mode: v })}
+                options={[
+                  { value: "same_only", label: "فقط همین سانس" },
+                  { value: "all", label: "مجاز در همه سانس‌ها" },
+                ]}
+              />
+              <div className="md:col-span-5 flex gap-2">
+                <button
+                  onClick={async () => {
+                    if (!newSans.title.trim()) return;
+                    await api.saveSans(newSans);
+                    onToast(newSans.id > 0 ? "سانس ویرایش شد" : "سانس جدید ذخیره شد");
+                    setNewSans({
+                      id: 0,
+                      title: "",
+                      start_time: "08:00",
+                      end_time: "22:00",
+                      allowed_gender: "both",
+                      cross_entry_mode: "same_only",
+                      allowed_other_sans_ids: [],
+                      is_active: true,
+                    });
+                    onRefresh();
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm flex items-center justify-center gap-1"
+                >
+                  <Plus className="w-4 h-4" /> {newSans.id > 0 ? "ذخیره ویرایش سانس" : "افزودن سانس"}
+                </button>
+                {newSans.id > 0 && (
+                  <button
+                    onClick={() =>
+                      setNewSans({
+                        id: 0,
+                        title: "",
+                        start_time: "08:00",
+                        end_time: "22:00",
+                        allowed_gender: "both",
+                        cross_entry_mode: "same_only",
+                        allowed_other_sans_ids: [],
+                        is_active: true,
+                      })
+                    }
+                    className="px-4 py-2.5 rounded-xl bg-[#132440] text-slate-300 text-sm"
+                  >
+                    انصراف
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="space-y-2">
+              {sansList.filter((s) => s.is_active).map((s) => (
+                <div key={s.id} className="rounded-xl border border-[#1a2e4d] p-3.5 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <div>
+                    <span className="font-bold text-slate-100">{s.title}</span>
+                    <span className="text-slate-400 text-xs mr-3">
+                      {s.start_time} تا {s.end_time} •{" "}
+                      {s.allowed_gender === "male" ? "فقط آقا" : s.allowed_gender === "female" ? "فقط خانم" : "هر دو"} •{" "}
+                      {s.cross_entry_mode === "all" ? "همه سانس‌ها" : "فقط همین سانس"}
+                    </span>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      onClick={() => setNewSans({ ...s })}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#132440] hover:bg-[#1a2f52] text-sky-300 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <Pencil className="w-3.5 h-3.5" /> ویرایش
+                    </button>
+                    <button
+                      onClick={async () => {
+                        await api.deleteSans(s.id);
+                        onToast(`سانس «${s.title}» حذف شد`);
+                        onRefresh();
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> حذف
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "prices" && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-[#0a1424] p-4 rounded-2xl border border-[#192c4a]">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">قیمت سانس آزاد</label>
+                <input
+                  type="number"
+                  value={prices.drop_in_price}
+                  onChange={(e) => setPrices({ ...prices, drop_in_price: Number(e.target.value) || 0 })}
+                  className="w-full rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">قیمت کارت</label>
+                <input
+                  type="number"
+                  value={prices.card_price}
+                  onChange={(e) => setPrices({ ...prices, card_price: Number(e.target.value) || 0 })}
+                  className="w-full rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">قیمت برنامه</label>
+                <input
+                  type="number"
+                  value={prices.program_price}
+                  onChange={(e) => setPrices({ ...prices, program_price: Number(e.target.value) || 0 })}
+                  className="w-full rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                onClick={() => saveKey("prices", prices)}
+                className="md:col-span-3 py-2 rounded-xl bg-sky-600 text-white font-bold text-sm"
+              >
+                ذخیره قیمت‌های پایه
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-[#1a2e4d] p-4 space-y-3">
+              <h4 className="font-bold text-slate-100 text-sm flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-sky-600" />
+                کارت‌های بانکی (برای انتخاب در پرداخت کارت‌به‌کارت)
+              </h4>
+              <div className="flex gap-2">
+                <input
+                  value={newBankCard}
+                  onChange={(e) => setNewBankCard(e.target.value)}
+                  placeholder="نام صاحب کارت (مثلاً: کارت مامان، کارت باشگاه)"
+                  className="flex-1 rounded-xl border border-[#1a2e4d] px-3.5 py-2 text-sm"
+                />
+                <button
+                  onClick={async () => {
+                    if (!newBankCard.trim()) return;
+                    await api.saveBankCard(newBankCard);
+                    setNewBankCard("");
+                    onToast("کارت بانکی اضافه شد");
+                    onRefresh();
+                  }}
+                  className="px-4 py-2 rounded-xl bg-sky-600 text-white text-sm font-bold"
+                >
+                  افزودن
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {bankCards.map((c) => (
+                  <span
+                    key={c.id}
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-200 text-xs font-bold"
+                  >
+                    {editBankId === c.id ? (
+                      <>
+                        <input
+                          value={editBankName}
+                          onChange={(e) => setEditBankName(e.target.value)}
+                          className="w-32 rounded bg-[#0c1728] border border-sky-500/40 px-2 py-0.5 text-xs"
+                        />
+                        <button
+                          onClick={async () => {
+                            await api.updateBankCard(c.id, editBankName);
+                            setEditBankId(null);
+                            onToast("نام کارت ویرایش شد");
+                            onRefresh();
+                          }}
+                          className="text-emerald-400"
+                        >
+                          ذخیره
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {c.name}
+                        <button
+                          onClick={() => {
+                            setEditBankId(c.id);
+                            setEditBankName(c.name);
+                          }}
+                          className="text-sky-400 hover:text-sky-200"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={async () => {
+                            await api.deleteBankCard(c.id);
+                            onToast("کارت حذف شد");
+                            onRefresh();
+                          }}
+                          className="text-rose-400 hover:text-rose-300"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5 bg-[#0a1424] p-4 rounded-2xl border border-[#192c4a]">
+              <input
+                value={newPlan.title}
+                onChange={(e) => setNewPlan({ ...newPlan, title: e.target.value })}
+                placeholder="عنوان شهریه"
+                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+              />
+              <Select
+                value={String(newPlan.sans_id)}
+                onChange={(v) => setNewPlan({ ...newPlan, sans_id: Number(v) })}
+                options={sansList.map((s) => ({ value: String(s.id), label: s.title }))}
+              />
+              <input
+                type="number"
+                value={newPlan.session_count}
+                onChange={(e) => setNewPlan({ ...newPlan, session_count: Number(e.target.value) || 1 })}
+                placeholder="جلسه"
+                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+              />
+              <input
+                type="number"
+                value={newPlan.duration_days}
+                onChange={(e) => setNewPlan({ ...newPlan, duration_days: Number(e.target.value) || 1 })}
+                placeholder="روز"
+                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+              />
+              <input
+                type="number"
+                value={newPlan.price}
+                onChange={(e) => setNewPlan({ ...newPlan, price: Number(e.target.value) || 0 })}
+                placeholder="قیمت"
+                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+              />
+              <div className="md:col-span-5 flex gap-2">
+                <button
+                  onClick={async () => {
+                    if (!newPlan.title.trim()) return;
+                    await api.savePlan(newPlan);
+                    onToast(newPlan.id > 0 ? "شهریه ویرایش شد" : "شهریه جدید اضافه شد");
+                    setNewPlan({
+                      id: 0,
+                      title: "",
+                      sans_id: sansList[0]?.id ?? 1,
+                      sans_title: "",
+                      session_count: 12,
+                      duration_days: 30,
+                      price: 800000,
+                      is_active: true,
+                    });
+                    onRefresh();
+                  }}
+                  className="flex-1 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm"
+                >
+                  {newPlan.id > 0 ? "ذخیره ویرایش شهریه" : "افزودن شهریه"}
+                </button>
+                {newPlan.id > 0 && (
+                  <button
+                    onClick={() =>
+                      setNewPlan({
+                        id: 0,
+                        title: "",
+                        sans_id: sansList[0]?.id ?? 1,
+                        sans_title: "",
+                        session_count: 12,
+                        duration_days: 30,
+                        price: 800000,
+                        is_active: true,
+                      })
+                    }
+                    className="px-4 py-2 rounded-xl bg-[#132440] text-slate-300 text-sm"
+                  >
+                    انصراف
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {plans.filter((p) => p.is_active).map((p) => (
+                <div key={p.id} className="rounded-xl border border-[#1a2e4d] p-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <div>
+                    <span className="font-bold text-slate-100">{p.title} ({p.sans_title})</span>
+                    <span className="text-xs text-slate-400 mr-3">
+                      {p.session_count} جلسه / {p.duration_days} روز —{" "}
+                      <strong className="text-sky-300">{p.price.toLocaleString("fa-IR")} تومان</strong>
+                    </span>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      onClick={() => setNewPlan({ ...p })}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#132440] hover:bg-[#1a2f52] text-sky-300 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <Pencil className="w-3.5 h-3.5" /> ویرایش
+                    </button>
+                    <button
+                      onClick={async () => {
+                        await api.deletePlan(p.id);
+                        onToast(`شهریه «${p.title}» حذف شد`);
+                        onRefresh();
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> حذف
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "lockers" && (
+          <div className="space-y-6 max-w-xl">
+            <div className="space-y-3">
+              <h3 className="font-bold text-slate-100 text-sm">الگوریتم واگذاری کمد</h3>
+              <Select
+                value={behavior.locker_algorithm}
+                onChange={(v) =>
+                  setBehavior({
+                    ...behavior,
+                    locker_algorithm: v as SettingsMap["behavior"]["locker_algorithm"],
+                  })
+                }
+                options={[
+                  { value: "circular", label: "چرخشی (کم‌استفاده‌ترین کمد آزاد)" },
+                  { value: "lowest", label: "از کمترین شماره آزاد" },
+                  { value: "manual", label: "دستی" },
+                ]}
+              />
+              <button
+                onClick={() => saveKey("behavior", behavior)}
+                className="px-5 py-2 rounded-xl bg-sky-600 text-white font-bold text-sm"
+              >
+                ذخیره
+              </button>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-[#152642]">
+              <h3 className="font-bold text-slate-100 text-sm">فیلدهای فرم ثبت‌نام</h3>
+              {(
+                [
+                  ["mobile", "شماره تماس"],
+                  ["national_code", "کد ملی"],
+                  ["home_phone", "شماره منزل"],
+                  ["birth_date", "تاریخ تولد"],
+                  ["notes", "توضیحات"],
+                ] as const
+              ).map(([k, lbl]) => (
+                <div key={k} className="flex items-center justify-between text-sm">
+                  <span className="font-medium text-slate-200">{lbl}</span>
+                  <Select
+                    className="w-36"
+                    value={formFields[k]}
+                    onChange={(v) =>
+                      setFormFields({ ...formFields, [k]: v as FieldVisibility })
+                    }
+                    options={[
+                      { value: "required", label: "اجباری" },
+                      { value: "optional", label: "اختیاری" },
+                      { value: "hidden", label: "مخفی" },
+                    ]}
+                  />
+                </div>
+              ))}
+              <button
+                onClick={() => saveKey("form_fields", formFields)}
+                className="px-5 py-2 rounded-xl bg-sky-600 text-white font-bold text-sm"
+              >
+                ذخیره
+              </button>
+            </div>
+          </div>
+        )}
+
+        {tab === "templates" && (
+          <div className="space-y-5 max-w-xl">
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                نام باشگاه (برای نمایش روی سنسور و گزارش‌ها)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  value={gymName}
+                  onChange={(e) => setGymName(e.target.value)}
+                  className="flex-1 rounded-xl border border-[#1a2e4d] px-3.5 py-2.5 text-sm"
+                />
+                <button
+                  onClick={() => saveKey("gym", { gym_name: gymName })}
+                  className="px-4 py-2.5 rounded-xl bg-sky-600 text-white text-sm font-bold"
+                >
+                  ذخیره نام
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+              <div className="md:col-span-2 rounded-2xl border border-sky-500/40 bg-[#0e1f38] p-4 space-y-3">
+                <div className="font-extrabold text-sky-200 text-sm">
+                  قالب اختصاصی باشگاه «استایل» (تعرفه‌های رسمی)
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  بانوان صبح (۸ تا ۱۴) • بانوان عصر (۱۴ تا ۱۸:۴۵ / پنجشنبه ۱۸:۳۰ با مجوز ورود صبح) • آقایان (۱۸:۴۵ / پنجشنبه ۱۸:۳۰ تا ۲۳) • تمامی شهریه‌های ۸ تا ۲۴ جلسه + خصوصی + سانس آزاد ۳۵۰ت + برنامه ۱م + رمز ۸۷۸۷
+                </p>
+                <button
+                  onClick={async () => {
+                    onToast(await api.applyTemplate("style", "استایل"));
+                    onRefresh();
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold"
+                >
+                  بارگذاری قالب باشگاه استایل
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-[#1a2e4d] p-4 space-y-3">
+                <div className="font-bold text-slate-100 text-sm">قالب دو سانس (بانوان + آقایان)</div>
+                <p className="text-xs text-slate-400">
+                  سانس بانوان صبح و آقایان عصر همراه با شهریه‌های ۱۲، ۱۶ و ۲۶ جلسه‌ای
+                </p>
+                <button
+                  onClick={async () => {
+                    onToast(await api.applyTemplate("two_sans", gymName));
+                    onRefresh();
+                  }}
+                  className="w-full py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-bold"
+                >
+                  بارگذاری این قالب
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-[#1a2e4d] p-4 space-y-3">
+                <div className="font-bold text-slate-100 text-sm">قالب تک‌سانس آزاد</div>
+                <p className="text-xs text-slate-400">
+                  یک سانس یکسره از صبح تا شب با شهریه ۱۲ جلسه‌ای و ماهانه
+                </p>
+                <button
+                  onClick={async () => {
+                    onToast(await api.applyTemplate("single_sans", gymName));
+                    onRefresh();
+                  }}
+                  className="w-full py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-bold"
+                >
+                  بارگذاری این قالب
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "sync" && (
+          <div className="space-y-4 max-w-xl">
+            <h3 className="font-bold text-slate-100 text-sm">همگام‌سازی با وب‌سرور</h3>
+            <Checkbox
+              checked={syncCfg.enabled}
+              onChange={(v) => setSyncCfg({ ...syncCfg, enabled: v })}
+              label="فعال‌سازی همگام‌سازی خودکار"
+            />
+            <input
+              value={syncCfg.server_url}
+              onChange={(e) => setSyncCfg({ ...syncCfg, server_url: e.target.value })}
+              placeholder="https://gym-api.yourdomain.com"
+              className="w-full rounded-xl border border-[#1a2e4d] px-3.5 py-2.5 text-sm text-left"
+            />
+            <input
+              value={syncCfg.api_key}
+              onChange={(e) => setSyncCfg({ ...syncCfg, api_key: e.target.value })}
+              placeholder="API Key"
+              className="w-full rounded-xl border border-[#1a2e4d] px-3.5 py-2.5 text-sm text-left"
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={() => saveKey("sync", syncCfg)}
+                className="px-5 py-2.5 rounded-xl bg-sky-600 text-white font-bold text-sm flex items-center gap-2"
+              >
+                <Save className="w-4 h-4" />
+                ذخیره
+              </button>
+              <button
+                onClick={async () => {
+                  try {
+                    onToast(await api.pushCloudSync());
+                    onRefresh();
+                  } catch (e) {
+                    onToast(String(e));
+                  }
+                }}
+                className="px-4 py-2.5 rounded-xl bg-[#132440] text-slate-100 font-bold text-sm"
+              >
+                تست همگام‌سازی
+              </button>
+            </div>
+            {syncCfg.last_sync_at && (
+              <p className="text-xs text-emerald-400">آخرین همگام‌سازی: {syncCfg.last_sync_at}</p>
+            )}
+          </div>
+        )}
+
+        {tab === "security" && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="space-y-3.5">
+              <h3 className="font-bold text-slate-100 text-sm">قفل رمز بخش‌ها</h3>
+              {(
+                [
+                  ["lock_mali", "رمز برای بخش مالی"],
+                  ["lock_notebook", "رمز برای دفتر مدیریت"],
+                  ["lock_settings", "رمز برای تنظیمات"],
+                  ["lock_drop_in", "رمز برای سانس آزاد"],
+                  ["lock_desk_sans_filter", "رمز برای تغییر فیلتر سانس صفحه اصلی"],
+                ] as const
+              ).map(([k, lbl]) => (
+                <div key={k}>
+                  <Checkbox
+                    checked={Boolean(security[k])}
+                    onChange={(v) => setSecurity({ ...security, [k]: v })}
+                    label={lbl}
+                  />
+                </div>
+              ))}
+              <button
+                onClick={() => saveKey("security", security)}
+                className="px-4 py-2 rounded-xl bg-sky-600 text-white font-bold text-sm"
+              >
+                ذخیره
+              </button>
+
+              <div className="pt-4 border-t border-[#152642] space-y-2.5">
+                <h4 className="font-bold text-sm text-slate-100">تغییر رمز مدیریت</h4>
+                <input
+                  type="password"
+                  value={oldPin}
+                  onChange={(e) => setOldPin(e.target.value)}
+                  placeholder="رمز فعلی"
+                  className="w-full rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm"
+                />
+                <input
+                  type="password"
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value)}
+                  placeholder="رمز جدید"
+                  className="w-full rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm"
+                />
+                <button
+                  onClick={async () => {
+                    try {
+                      await api.changePassword(oldPin, newPin);
+                      setOldPin("");
+                      setNewPin("");
+                      onToast("رمز مدیریت تغییر کرد");
+                    } catch (e) {
+                      onToast(String(e));
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-slate-800 text-white font-bold text-sm"
+                >
+                  تغییر رمز
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <h3 className="font-bold text-slate-100 text-sm flex items-center gap-2">
+                <DatabaseBackup className="w-5 h-5 text-sky-600" />
+                بکاپ خودکار
+              </h3>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  تعداد نگهداری آخرین بکاپ‌ها
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={backup.max_backups}
+                  onChange={(e) =>
+                    setBackup({ ...backup, max_backups: Number(e.target.value) || 5 })
+                  }
+                  className="w-32 rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  مسیر پوشه بکاپ
+                </label>
+                <input
+                  value={backup.folder}
+                  onChange={(e) => setBackup({ ...backup, folder: e.target.value })}
+                  placeholder="D:\GymBackups"
+                  className="w-full rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm text-left"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => saveKey("backup", backup)}
+                  className="px-4 py-2 rounded-xl bg-sky-600 text-white font-bold text-sm"
+                >
+                  ذخیره
+                </button>
+                <button
+                  onClick={async () => {
+                    const p = await api.triggerBackup();
+                    onToast(`بکاپ ذخیره شد: ${p}`);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold text-sm"
+                >
+                  بکاپ همین الان
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,27 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+*.tsbuildinfo
+sync-server/node_modules/
+sync-server/dist/
+sync-server/data/
+src-tauri/target/
+src-tauri/gen/
+
+# Databases, backups & sensitive exports (NEVER commit real member data)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+backups/
+scripts/legacy_export.json
+scripts/oldpc_ssh.cfg
+
+# Local helper scripts & OS files
+setup-ssh.bat
+add-ssh-key.bat
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*

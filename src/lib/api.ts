@@ -1,0 +1,165 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  BankCard,
+  CheckinRow,
+  DeviceConfig,
+  FingerprintInfo,
+  Locker,
+  MaliReport,
+  Member,
+  MemberInput,
+  MemberQuery,
+  NetworkDiagReport,
+  NotebookResponse,
+  PaginatedMembers,
+  Plan,
+  Sans,
+  ScanOutcome,
+  SettingsMap,
+  Subscription,
+  Transaction,
+} from "../types";
+
+export const api = {
+  listMembers: (query: MemberQuery) =>
+    invoke<PaginatedMembers>("list_members", { query }),
+  getMemberDetail: (memberId: number) =>
+    invoke<Member>("get_member_detail", { memberId }),
+  saveMember: (input: MemberInput) => invoke<Member>("save_member", { input }),
+  deleteMember: (memberId: number) => invoke<void>("delete_member", { memberId }),
+  attachCard: (memberId: number, cardNumber: number) =>
+    invoke<Member>("attach_card", { memberId, cardNumber }),
+  detachCard: (memberId: number) => invoke<Member>("detach_card", { memberId }),
+  startFingerEnroll: (memberId: number) =>
+    invoke<string>("start_finger_enroll", { memberId }),
+  listMemberFingerprints: (memberId: number) =>
+    invoke<FingerprintInfo[]>("list_member_fingerprints", { memberId }),
+  deleteMemberFingerprint: (fingerprintId: number) =>
+    invoke<void>("delete_member_fingerprint", { fingerprintId }),
+
+  registerSubscription: (input: {
+    member_id: number;
+    sans_id: number;
+    plan_id: number | null;
+    sub_type: string;
+    include_card_fee: boolean;
+    include_program_fee: boolean;
+    custom_card_fee?: number | null;
+    custom_program_fee?: number | null;
+    discount: number;
+    paid_pos: number;
+    paid_cash: number;
+    paid_card_to_card: number;
+    card_to_card_account: string;
+    note: string;
+    operator_name: string;
+  }) => invoke<Subscription>("register_subscription", { input }),
+
+  activateSubscriptionNow: (subscriptionId: number) =>
+    invoke<void>("activate_subscription_now", { subscriptionId }),
+  deleteSubscription: (subscriptionId: number) =>
+    invoke<void>("delete_subscription", { subscriptionId }),
+  deleteTransaction: (txId: number) =>
+    invoke<void>("delete_transaction", { txId }),
+
+  settleDebt: (input: {
+    subscription_id: number;
+    member_id: number;
+    paid_pos: number;
+    paid_cash: number;
+    paid_card_to_card: number;
+    card_to_card_account: string;
+    note: string;
+    operator_name: string;
+  }) => invoke<number>("settle_debt", { input }),
+
+  editSubscription: (
+    subscriptionId: number,
+    addDays: number,
+    addSessions: number,
+    operatorName: string,
+    reason: string
+  ) =>
+    invoke<void>("edit_subscription", {
+      subscriptionId,
+      addDays,
+      addSessions,
+      operatorName,
+      reason,
+    }),
+
+  getMemberSubscriptions: (memberId: number) =>
+    invoke<Subscription[]>("get_member_subscriptions", { memberId }),
+  getMemberTransactions: (memberId: number) =>
+    invoke<Transaction[]>("get_member_transactions", { memberId }),
+  getMemberCheckins: (memberId: number) =>
+    invoke<CheckinRow[]>("get_member_checkins", { memberId }),
+
+  handleScan: (cardOrFingerId: number, authType: string, deviceId = 9) =>
+    invoke<ScanOutcome>("handle_scan", { cardOrFingerId, authType, deviceId }),
+  listTodayCheckins: (date?: string) =>
+    invoke<CheckinRow[]>("list_today_checkins", { date }),
+  manualCheckin: (memberId: number) =>
+    invoke<string>("manual_checkin", { memberId }),
+  manualCheckout: (checkinId: number) =>
+    invoke<void>("manual_checkout", { checkinId }),
+  createDropIn: (input: {
+    guest_name: string;
+    paid_pos: number;
+    paid_cash: number;
+    paid_card_to_card: number;
+    card_to_card_account: string;
+    assign_locker: boolean;
+    manual_locker_number: number | null;
+    temp_finger_slot: number | null;
+    note: string;
+  }) => invoke<number | null>("create_drop_in", { input }),
+  startDropInFingerEnroll: () => invoke<number>("start_drop_in_finger_enroll"),
+  endSansCheckoutAll: (sansId: number | null) =>
+    invoke<number>("end_sans_checkout_all", { sansId }),
+
+  listLockers: () => invoke<Locker[]>("list_lockers"),
+  updateLockerStatus: (number: number, status: string, note: string) =>
+    invoke<void>("update_locker_status", { number, status, note }),
+  resizeLockers: (total: number) => invoke<void>("resize_lockers", { total }),
+  openLocker: (number: number) => invoke<string>("open_locker", { number }),
+  bulkReleaseLockers: (numbers: number[]) =>
+    invoke<number>("bulk_release_lockers", { numbers }),
+  bulkOpenLockers: (numbers: number[]) =>
+    invoke<string>("bulk_open_lockers", { numbers }),
+
+  getNotebook: (date?: string) => invoke<NotebookResponse>("get_notebook", { date }),
+  getMaliReport: (days = 30) => invoke<MaliReport>("get_mali_report", { days }),
+
+  getAllSettings: () => invoke<SettingsMap>("get_all_settings"),
+  saveSetting: (key: string, value: unknown) =>
+    invoke<void>("save_setting", { key, value }),
+  verifyPassword: (password: string) =>
+    invoke<boolean>("verify_password", { password }),
+  changePassword: (oldPassword: string, newPassword: string) =>
+    invoke<void>("change_password", { oldPassword, newPassword }),
+
+  listSans: () => invoke<Sans[]>("list_sans"),
+  saveSans: (sans: Sans) => invoke<number>("save_sans", { sans }),
+  deleteSans: (id: number) => invoke<void>("delete_sans", { id }),
+  listPlans: () => invoke<Plan[]>("list_plans"),
+  savePlan: (plan: Plan) => invoke<number>("save_plan", { plan }),
+  deletePlan: (id: number) => invoke<void>("delete_plan", { id }),
+  listDevices: () => invoke<DeviceConfig[]>("list_devices"),
+  saveDevice: (device: DeviceConfig) => invoke<void>("save_device", { device }),
+  deleteDevice: (id: number) => invoke<void>("delete_device", { id }),
+  triggerBackup: () => invoke<string>("trigger_backup"),
+  testSensorBeep: (deviceId: number, ip: string) =>
+    invoke<string>("test_sensor_beep", { deviceId, ip }),
+  pushCloudSync: () => invoke<string>("push_cloud_sync"),
+  listBankCards: () => invoke<BankCard[]>("list_bank_cards"),
+  saveBankCard: (name: string) => invoke<number>("save_bank_card", { name }),
+  updateBankCard: (id: number, name: string) =>
+    invoke<void>("update_bank_card", { id, name }),
+  deleteBankCard: (id: number) => invoke<void>("delete_bank_card", { id }),
+  diagnoseNetwork: () => invoke<NetworkDiagReport>("diagnose_network"),
+  autoFixNetwork: () => invoke<string>("auto_fix_network"),
+  applyTemplate: (templateId: string, gymName: string) =>
+    invoke<string>("apply_template", { templateId, gymName }),
+  optimizeSensorFingerprints: () => invoke<string>("optimize_sensor_fingerprints"),
+};

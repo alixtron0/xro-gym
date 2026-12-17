@@ -1,0 +1,740 @@
+use crate::commands::members::query_member_by_id;
+use crate::commands::{now_hhmm, now_time_str, today_str};
+use crate::db::DbState;
+use crate::models::{CheckinRow, DropInInput, ScanOutcome};
+use crate::protocol::{
+    build_delete_finger, build_enter_packet, build_exit_packet, build_no_operation,
+    build_set_commod_packet, build_set_first_finger,
+};
+use crate::sensor::SensorHub;
+use chrono::Datelike;
+use rusqlite::{params, Connection};
+use serde_json::Value;
+use tauri::State;
+
+fn allocate_locker(conn: &Connection, algorithm: &str, member_id: Option<i64>, guest_name: &str) -> Option<i64> {
+    if algorithm == "manual" {
+        return None;
+    }
+    let sql = if algorithm == "lowest" {
+        "SELECT number FROM lockers WHERE status = 'free' ORDER BY number ASC LIMIT 1"
+    } else {
+        // circular: pick least-recently released free locker
+        "SELECT number FROM lockers WHERE status = 'free' ORDER BY COALESCE(last_released_at, '1970-01-01') ASC, number ASC LIMIT 1"
+    };
+    let num: Option<i64> = conn.query_row(sql, [], |r| r.get(0)).ok();
+    if let Some(n) = num {
+        let _ = conn.execute(
+            "UPDATE lockers SET status = 'occupied', current_member_id = ?1, current_guest_name = ?2, assigned_at = datetime('now','localtime') WHERE number = ?3",
+            params![member_id, guest_name, n],
+        );
+    }
+    num
+}
+
+#[tauri::command]
+pub async fn handle_scan(
+    state: State<'_, DbState>,
+    hub: State<'_, SensorHub>,
+    card_or_finger_id: i64,
+    auth_type: String,
+    device_id: i64,
+) -> Result<ScanOutcome, String> {
+    let mut packets_to_send: Vec<(String, Vec<u8>)> = Vec::new();
+
+    // Closure ensures every early return still sends its queued sensor reply packet!
+    let outcome: ScanOutcome = (|| -> Result<ScanOutcome, String> {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        let behavior_str: String = conn
+            .query_row("SELECT value FROM settings WHERE key = 'behavior'", [], |r| r.get(0))
+            .unwrap_or_else(|_| "{}".to_string());
+        let behavior: Value = serde_json::from_str(&behavior_str).unwrap_or_default();
+        let show_profile = behavior["show_profile_on_scan"].as_bool().unwrap_or(false);
+        let locker_algo = behavior["locker_algorithm"].as_str().unwrap_or("circular");
+
+        let (dev_ip, dev_role): (String, String) = conn
+            .query_row("SELECT ip, role FROM devices WHERE id = ?1", params![device_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap_or_else(|_| ("192.168.1.60".to_string(), "entrance".to_string()));
+        let locker_dev: Option<(i64, String)> = conn
+            .query_row(
+                "SELECT id, ip FROM devices WHERE role = 'locker' AND is_enabled = 1 LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+
+        // If scan is on locker sensor, check temporary drop-in finger slot first
+        if dev_role == "locker" && auth_type == "finger" {
+            let guest_locker: Option<(i64, String)> = conn
+                .query_row(
+                    "SELECT locker_number, guest_name FROM checkins WHERE checkin_date = ?1 AND status = 'inside' AND temp_finger_slot = ?2 AND locker_number IS NOT NULL LIMIT 1",
+                    params![today_str(), card_or_finger_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok();
+            if let Some((ln, gname)) = guest_locker {
+                packets_to_send.push((dev_ip, build_set_commod_packet(device_id as u16, ln as u16)));
+                return Ok(ScanOutcome {
+                    action: "open_locker".to_string(),
+                    alert_reason: None,
+                    member_id: None,
+                    card_number: card_or_finger_id,
+                    auth_type,
+                    locker_number: Some(ln),
+                    open_profile: false,
+                    open_register: false,
+                    message: format!("کمد {ln} برای مهمان ({gname}) باز شد"),
+                });
+            }
+        }
+
+        // Lookup member by card_number, virtual_card_id, or fingerprint slot_id
+        let member_id: Option<i64> = if auth_type == "finger" {
+            conn.query_row(
+                "SELECT member_id FROM fingerprints WHERE slot_id = ?1 AND is_active = 1 LIMIT 1",
+                params![card_or_finger_id],
+                |r| r.get(0),
+            )
+            .ok()
+            .or_else(|| {
+                conn.query_row(
+                    "SELECT id FROM members WHERE virtual_card_id = ?1 LIMIT 1",
+                    params![card_or_finger_id],
+                    |r| r.get(0),
+                )
+                .ok()
+            })
+        } else {
+            conn.query_row(
+                "SELECT member_id FROM cards WHERE card_number = ?1 AND is_active = 1 LIMIT 1",
+                params![card_or_finger_id],
+                |r| r.get(0),
+            )
+            .ok()
+        };
+
+        let Some(mid) = member_id else {
+            packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 10)));
+            return Ok(ScanOutcome {
+                action: "raw_card".to_string(),
+                alert_reason: Some("کارت خام است — آماده ثبت‌نام عضو جدید".to_string()),
+                member_id: None,
+                card_number: card_or_finger_id,
+                auth_type,
+                locker_number: None,
+                open_profile: false,
+                open_register: true,
+                message: format!("کارت ثبت‌نشده شماره {card_or_finger_id}"),
+            });
+        };
+
+        let member = query_member_by_id(&conn, mid)?;
+        let full_name = format!("{} {}", member.first_name, member.last_name).trim().to_string();
+
+        // When "show_profile_on_scan" switch is ON and scan is on entrance sensor:
+        // Send "NoReasonGotoOperator" (10 = رجوع به اپراتور) so sensor shows it immediately & does NOT timeout!
+        if show_profile && dev_role != "locker" {
+            packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 10)));
+            return Ok(ScanOutcome {
+                action: "view_profile".to_string(),
+                alert_reason: None,
+                member_id: Some(mid),
+                card_number: card_or_finger_id,
+                auth_type,
+                locker_number: None,
+                open_profile: true,
+                open_register: false,
+                message: format!("پروفایل {full_name} باز شد"),
+            });
+        }
+
+        // If scan is on locker sensor, just open their currently assigned locker!
+        if dev_role == "locker" {
+            let assigned: Option<i64> = conn
+                .query_row(
+                    "SELECT number FROM lockers WHERE current_member_id = ?1 AND status = 'occupied' LIMIT 1",
+                    params![mid],
+                    |r| r.get(0),
+                )
+                .ok();
+            if let Some(ln) = assigned {
+                packets_to_send.push((dev_ip, build_set_commod_packet(device_id as u16, ln as u16)));
+                return Ok(ScanOutcome {
+                    action: "open_locker".to_string(),
+                    alert_reason: None,
+                    member_id: Some(mid),
+                    card_number: card_or_finger_id,
+                    auth_type,
+                    locker_number: Some(ln),
+                    open_profile: false,
+                    open_register: false,
+                    message: format!("کمد {ln} برای {full_name} باز شد"),
+                });
+            }
+            packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 11)));
+            return Ok(ScanOutcome {
+                action: "no_locker".to_string(),
+                alert_reason: None,
+                member_id: Some(mid),
+                card_number: card_or_finger_id,
+                auth_type,
+                locker_number: None,
+                open_profile: false,
+                open_register: false,
+                message: format!("{full_name} کمد فعالی ندارد"),
+            });
+        }
+
+        if member.is_blocked {
+            packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 33)));
+            return Ok(ScanOutcome {
+                action: "blocked".to_string(),
+                alert_reason: Some("این عضو مسدود شده است!".to_string()),
+                member_id: Some(mid),
+                card_number: card_or_finger_id,
+                auth_type,
+                locker_number: None,
+                open_profile: true,
+                open_register: false,
+                message: format!("{full_name} مسدود است"),
+            });
+        }
+
+        let today = today_str();
+        let now_t = now_time_str();
+
+        // Check if currently inside -> perform checkout & free locker!
+        let open_checkin: Option<(i64, Option<i64>)> = conn
+            .query_row(
+                "SELECT id, locker_number FROM checkins WHERE member_id = ?1 AND checkin_date = ?2 AND status = 'inside' ORDER BY id DESC LIMIT 1",
+                params![mid, today],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+
+        let res = if let Some((cid, locker_num)) = open_checkin {
+            let _ = conn.execute(
+                "UPDATE checkins SET exit_time = ?1, status = 'exited' WHERE id = ?2",
+                params![now_t, cid],
+            );
+            if let Some(ln) = locker_num {
+                let _ = conn.execute(
+                    "UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', last_released_at = datetime('now','localtime') WHERE number = ?1",
+                    params![ln],
+                );
+            }
+            let exit_pkt = build_exit_packet(
+                device_id as u16,
+                card_or_finger_id as u32,
+                locker_num.unwrap_or(0) as u16,
+                &full_name,
+            );
+            packets_to_send.push((dev_ip, exit_pkt));
+            ScanOutcome {
+                action: "exit".to_string(),
+                alert_reason: None,
+                member_id: Some(mid),
+                card_number: card_or_finger_id,
+                auth_type,
+                locker_number: locker_num,
+                open_profile: show_profile,
+                open_register: false,
+                message: format!("خروج {full_name} ثبت شد"),
+            }
+        } else {
+            // Auto-promote a reserved subscription if current active is exhausted or expired
+            let active_valid: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM subscriptions WHERE member_id = ?1 AND COALESCE(status,'active') = 'active' AND sub_type != 'program_only' AND remaining_sessions > 0 AND end_date >= ?2",
+                    params![mid, today],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if active_valid == 0 {
+                if let Ok((res_id, res_plan_id)) = conn.query_row(
+                    "SELECT id, plan_id FROM subscriptions WHERE member_id = ?1 AND status = 'reserved' ORDER BY id ASC LIMIT 1",
+                    params![mid],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
+                ) {
+                    let days: i64 = res_plan_id
+                        .and_then(|pid| conn.query_row("SELECT duration_days FROM plans WHERE id = ?1", params![pid], |r| r.get(0)).ok())
+                        .unwrap_or(30);
+                    let end = (chrono::Local::now().date_naive() + chrono::Duration::days(days)).format("%Y-%m-%d").to_string();
+                    let _ = conn.execute("UPDATE subscriptions SET status = 'completed', is_active = 0 WHERE member_id = ?1 AND status = 'active'", params![mid]);
+                    let _ = conn.execute("UPDATE subscriptions SET status = 'active', is_active = 1, start_date = ?1, end_date = ?2 WHERE id = ?3", params![today, end, res_id]);
+                }
+            }
+
+            // Validate active subscription (including Thursday schedule & cross-sans allowed IDs)
+            let sub: Option<(i64, i64, String, i64, String, String, String, String, String, String, String)> = conn
+                .query_row(
+                    "SELECT s.id, s.sans_id, s.end_date, s.remaining_sessions, sn.title,
+                            sn.start_time, sn.end_time, COALESCE(sn.thu_start_time,''), COALESCE(sn.thu_end_time,''),
+                            sn.cross_entry_mode, COALESCE(sn.allowed_other_sans_ids,'[]')
+                     FROM subscriptions s JOIN sans sn ON sn.id = s.sans_id
+                     WHERE s.member_id = ?1 AND COALESCE(s.status,'active') = 'active' AND s.sub_type != 'program_only'
+                     ORDER BY s.id DESC LIMIT 1",
+                    params![mid],
+                    |r| {
+                        Ok((
+                            r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?,
+                            r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?,
+                        ))
+                    },
+                )
+                .ok();
+
+            let Some((sub_id, sans_id, end_date, rem_sessions, sans_title, s_start, s_end, thu_s, thu_e, cross_mode, other_ids_json)) = sub else {
+                packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 6)));
+                return Ok(ScanOutcome {
+                    action: "denied".to_string(),
+                    alert_reason: Some("هیچ اشتراک فعالی برای این عضو ثبت نشده است".to_string()),
+                    member_id: Some(mid),
+                    card_number: card_or_finger_id,
+                    auth_type,
+                    locker_number: None,
+                    open_profile: true,
+                    open_register: false,
+                    message: format!("{full_name} اشتراک فعال ندارد"),
+                });
+            };
+
+            if end_date < today {
+                packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 5)));
+                return Ok(ScanOutcome {
+                    action: "denied".to_string(),
+                    alert_reason: Some(format!("تاریخ اعتبار اشتراک ({end_date}) تمام شده است")),
+                    member_id: Some(mid),
+                    card_number: card_or_finger_id,
+                    auth_type,
+                    locker_number: None,
+                    open_profile: true,
+                    open_register: false,
+                    message: format!("اعتبار {full_name} تمام شده"),
+                });
+            }
+
+            if rem_sessions <= 0 {
+                packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 6)));
+                return Ok(ScanOutcome {
+                    action: "denied".to_string(),
+                    alert_reason: Some("تعداد جلسات اشتراک تمام شده است".to_string()),
+                    member_id: Some(mid),
+                    card_number: card_or_finger_id,
+                    auth_type,
+                    locker_number: None,
+                    open_profile: true,
+                    open_register: false,
+                    message: format!("جلسات {full_name} تمام شده"),
+                });
+            }
+
+            let is_thu = chrono::Local::now().weekday() == chrono::Weekday::Thu;
+            let eff_start = if is_thu && !thu_s.is_empty() { thu_s.as_str() } else { s_start.as_str() };
+            let eff_end = if is_thu && !thu_e.is_empty() { thu_e.as_str() } else { s_end.as_str() };
+            let hhmm = now_hhmm();
+
+            let mut time_ok = cross_mode == "all" || (hhmm.as_str() >= eff_start && hhmm.as_str() <= eff_end);
+            if !time_ok && cross_mode == "custom" {
+                let extra_ids: Vec<i64> = serde_json::from_str(&other_ids_json).unwrap_or_default();
+                for oid in extra_ids {
+                    if let Ok((os, oe, ots, ote)) = conn.query_row(
+                        "SELECT start_time, end_time, COALESCE(thu_start_time,''), COALESCE(thu_end_time,'') FROM sans WHERE id = ?1",
+                        params![oid],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
+                    ) {
+                        let es = if is_thu && !ots.is_empty() { ots.as_str() } else { os.as_str() };
+                        let ee = if is_thu && !ote.is_empty() { ote.as_str() } else { oe.as_str() };
+                        if hhmm.as_str() >= es && hhmm.as_str() <= ee {
+                            time_ok = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if !time_ok {
+                packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 8)));
+                return Ok(ScanOutcome {
+                    action: "denied".to_string(),
+                    alert_reason: Some(format!("خارج از ساعت سانس «{sans_title}» ({eff_start} تا {eff_end})")),
+                    member_id: Some(mid),
+                    card_number: card_or_finger_id,
+                    auth_type,
+                    locker_number: None,
+                    open_profile: true,
+                    open_register: false,
+                    message: format!("{full_name} خارج از ساعت سانس است"),
+                });
+            }
+
+            let new_rem = (rem_sessions - 1).max(0);
+            let _ = conn.execute(
+                "UPDATE subscriptions SET remaining_sessions = ?1 WHERE id = ?2",
+                params![new_rem, sub_id],
+            );
+
+            let locker_num = allocate_locker(&conn, locker_algo, Some(mid), "");
+            let _ = conn.execute(
+                "INSERT INTO checkins (member_id, subscription_id, sans_id, locker_number, device_id, auth_type, card_number, checkin_date, enter_time, sessions_left_after, status)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'inside')",
+                params![mid, sub_id, sans_id, locker_num, device_id, auth_type, card_or_finger_id, today, now_t, new_rem],
+            );
+
+            let enter_pkt = build_enter_packet(
+                device_id as u16,
+                card_or_finger_id as u32,
+                locker_num.unwrap_or(0) as u16,
+                new_rem as u16,
+                30,
+                25,
+                &full_name,
+            );
+            packets_to_send.push((dev_ip, enter_pkt));
+            if let (Some(ln), Some((lid, lip))) = (locker_num, locker_dev) {
+                packets_to_send.push((lip, build_set_commod_packet(lid as u16, ln as u16)));
+            }
+
+            ScanOutcome {
+                action: "enter".to_string(),
+                alert_reason: None,
+                member_id: Some(mid),
+                card_number: card_or_finger_id,
+                auth_type,
+                locker_number: locker_num,
+                open_profile: show_profile,
+                open_register: false,
+                message: format!(
+                    "ورود {full_name} — {} — {} جلسه باقی‌مانده",
+                    locker_num.map(|n| format!("کمد {n}")).unwrap_or_else(|| "بدون کمد".to_string()),
+                    new_rem
+                ),
+            }
+        };
+        Ok(res)
+    })()?;
+
+    for (ip, pkt) in packets_to_send {
+        let _ = hub.send_to_ip(&ip, pkt).await;
+    }
+
+    Ok(outcome)
+}
+
+#[tauri::command]
+pub fn list_today_checkins(
+    state: State<'_, DbState>,
+    date: Option<String>,
+) -> Result<Vec<CheckinRow>, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    let target_date = date.unwrap_or_else(today_str);
+    let mut stmt = conn
+        .prepare(
+            "SELECT c.id, c.member_id, COALESCE(m.first_name || ' ' || m.last_name, c.guest_name),
+                    c.guest_name, c.subscription_id, COALESCE(sn.title, 'سانس آزاد'),
+                    c.locker_number, c.auth_type, c.card_number, c.checkin_date,
+                    c.enter_time, c.exit_time, c.sessions_left_after, c.status
+             FROM checkins c
+             LEFT JOIN members m ON m.id = c.member_id
+             LEFT JOIN sans sn ON sn.id = c.sans_id
+             WHERE c.checkin_date = ?1 ORDER BY c.id DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![target_date], |r| {
+            Ok(CheckinRow {
+                id: r.get(0)?,
+                member_id: r.get(1)?,
+                member_name: r.get(2)?,
+                guest_name: r.get(3)?,
+                subscription_id: r.get(4)?,
+                sans_title: r.get(5)?,
+                locker_number: r.get(6)?,
+                auth_type: r.get(7)?,
+                card_number: r.get(8)?,
+                checkin_date: r.get(9)?,
+                enter_time: r.get(10)?,
+                exit_time: r.get(11)?,
+                sessions_left_after: r.get(12)?,
+                status: r.get(13)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(rows.flatten().collect())
+}
+
+#[tauri::command]
+pub async fn manual_checkout(
+    state: State<'_, DbState>,
+    hub: State<'_, SensorHub>,
+    checkin_id: i64,
+) -> Result<(), String> {
+    let cleanup = {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        let (locker_num, temp_slot): (Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT locker_number, temp_finger_slot FROM checkins WHERE id = ?1",
+                params![checkin_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or((None, None));
+        conn.execute(
+            "UPDATE checkins SET exit_time = ?1, status = 'exited' WHERE id = ?2",
+            params![now_time_str(), checkin_id],
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(ln) = locker_num {
+            let _ = conn.execute(
+                "UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', last_released_at = datetime('now','localtime') WHERE number = ?1",
+                params![ln],
+            );
+        }
+        if let Some(slot) = temp_slot {
+            let mut stmt = conn
+                .prepare("SELECT id, ip FROM devices WHERE is_enabled = 1")
+                .ok();
+            let devs: Vec<(i64, String)> = stmt
+                .as_mut()
+                .and_then(|s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok())
+                .map(|rows| rows.flatten().collect())
+                .unwrap_or_default();
+            Some((slot, devs))
+        } else {
+            None
+        }
+    };
+
+    // Auto-delete temporary drop-in guest fingerprint from sensors on checkout
+    if let Some((slot, devs)) = cleanup {
+        let card_ref = (950_000 + slot) as u32;
+        for (did, dip) in devs {
+            let pkt = build_delete_finger(did as u16, card_ref, slot as u16);
+            let _ = hub.send_to_ip(&dip, pkt).await;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn start_drop_in_finger_enroll(
+    state: State<'_, DbState>,
+    hub: State<'_, SensorHub>,
+) -> Result<i64, String> {
+    let (slot, dev_id, dev_ip) = {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        let today = today_str();
+        let mut chosen = 950i64;
+        for candidate in 950..=999 {
+            let in_use: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM checkins WHERE checkin_date = ?1 AND status = 'inside' AND temp_finger_slot = ?2",
+                    params![today, candidate],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if in_use == 0 {
+                chosen = candidate;
+                break;
+            }
+        }
+        let (did, dip): (i64, String) = conn
+            .query_row(
+                "SELECT id, ip FROM devices WHERE role = 'entrance' AND is_enabled = 1 LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or((9, "192.168.1.60".to_string()));
+        (chosen, did, dip)
+    };
+
+    let card_ref = (950_000 + slot) as u32;
+    let pkt = build_set_first_finger(dev_id as u16, card_ref);
+    hub.send_to_ip(&dev_ip, pkt).await?;
+    Ok(slot)
+}
+
+#[tauri::command]
+pub async fn create_drop_in(
+    state: State<'_, DbState>,
+    hub: State<'_, SensorHub>,
+    input: DropInInput,
+) -> Result<Option<i64>, String> {
+    let (locker_num, locker_dev) = {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        let guest = if input.guest_name.trim().is_empty() {
+            "مهمان سانس آزاد".to_string()
+        } else {
+            input.guest_name.trim().to_string()
+        };
+        let paid_total = input.paid_pos + input.paid_cash + input.paid_card_to_card;
+
+        let locker_num = if input.assign_locker {
+            if let Some(m) = input.manual_locker_number {
+                let _ = conn.execute(
+                    "UPDATE lockers SET status = 'occupied', current_member_id = NULL, current_guest_name = ?1, assigned_at = datetime('now','localtime') WHERE number = ?2",
+                    params![guest, m],
+                );
+                Some(m)
+            } else {
+                allocate_locker(&conn, "circular", None, &guest)
+            }
+        } else {
+            None
+        };
+
+        conn.execute(
+            "INSERT INTO checkins (guest_name, locker_number, auth_type, checkin_date, enter_time, status, temp_finger_slot)
+             VALUES (?1, ?2, 'drop_in', ?3, ?4, 'inside', ?5)",
+            params![guest, locker_num, today_str(), now_time_str(), input.temp_finger_slot],
+        )
+        .map_err(|e| e.to_string())?;
+
+        conn.execute(
+            "INSERT INTO transactions (member_name, tx_type, tx_date, tx_time, sans_title, plan_title, total_amount, paid_pos, paid_cash, paid_card_to_card, card_to_card_account, paid_total, note)
+             VALUES (?1, 'drop_in', ?2, ?3, 'سانس آزاد', 'تک‌جلسه‌ای', ?4, ?5, ?6, ?7, ?8, ?4, ?9)",
+            params![
+                guest,
+                today_str(),
+                now_time_str(),
+                paid_total,
+                input.paid_pos,
+                input.paid_cash,
+                input.paid_card_to_card,
+                input.card_to_card_account,
+                input.note
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let locker_dev: Option<(i64, String)> = conn
+            .query_row(
+                "SELECT id, ip FROM devices WHERE role = 'locker' AND is_enabled = 1 LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        (locker_num, locker_dev)
+    };
+
+    if let (Some(ln), Some((lid, lip))) = (locker_num, locker_dev) {
+        let _ = hub.send_to_ip(&lip, build_set_commod_packet(lid as u16, ln as u16)).await;
+    }
+
+    Ok(locker_num)
+}
+
+#[tauri::command]
+pub fn end_sans_checkout_all(state: State<'_, DbState>, sans_id: Option<i64>) -> Result<i64, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    let today = today_str();
+    let now_t = now_time_str();
+
+    let count = if let Some(sid) = sans_id {
+        let mut stmt = conn
+            .prepare("SELECT id, locker_number FROM checkins WHERE checkin_date = ?1 AND status = 'inside' AND sans_id = ?2")
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<(i64, Option<i64>)> = stmt
+            .query_map(params![today, sid], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        for (cid, lnum) in &rows {
+            let _ = conn.execute("UPDATE checkins SET exit_time = ?1, status = 'exited' WHERE id = ?2", params![now_t, cid]);
+            if let Some(ln) = lnum {
+                let _ = conn.execute("UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', last_released_at = datetime('now','localtime') WHERE number = ?1", params![ln]);
+            }
+        }
+        rows.len() as i64
+    } else {
+        let mut stmt = conn
+            .prepare("SELECT id, locker_number FROM checkins WHERE checkin_date = ?1 AND status = 'inside'")
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<(i64, Option<i64>)> = stmt
+            .query_map(params![today], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        for (cid, lnum) in &rows {
+            let _ = conn.execute("UPDATE checkins SET exit_time = ?1, status = 'exited' WHERE id = ?2", params![now_t, cid]);
+            if let Some(ln) = lnum {
+                let _ = conn.execute("UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', last_released_at = datetime('now','localtime') WHERE number = ?1", params![ln]);
+            }
+        }
+        rows.len() as i64
+    };
+    Ok(count)
+}
+
+#[tauri::command]
+pub async fn manual_checkin(
+    state: State<'_, DbState>,
+    hub: State<'_, SensorHub>,
+    member_id: i64,
+) -> Result<String, String> {
+    let (msg, locker_pkt) = {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        let member = query_member_by_id(&conn, member_id)?;
+        let full_name = format!("{} {}", member.first_name, member.last_name).trim().to_string();
+        if member.is_blocked {
+            return Err("این عضو مسدود شده است".to_string());
+        }
+        let today = today_str();
+        let now_t = now_time_str();
+        let already: i64 = conn
+            .query_row("SELECT COUNT(*) FROM checkins WHERE member_id = ?1 AND checkin_date = ?2 AND status = 'inside'", params![member_id, today], |r| r.get(0))
+            .unwrap_or(0);
+        if already > 0 {
+            return Err("این عضو هم‌اکنون داخل باشگاه است".to_string());
+        }
+
+        let sub: (i64, i64, String, i64) = conn
+            .query_row(
+                "SELECT id, sans_id, end_date, remaining_sessions FROM subscriptions WHERE member_id = ?1 AND COALESCE(status,'active') = 'active' AND sub_type != 'program_only' ORDER BY id DESC LIMIT 1",
+                params![member_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(|_| "این عضو اشتراک فعالی ندارد".to_string())?;
+
+        if sub.2 < today {
+            return Err("تاریخ اعتبار اشتراک به پایان رسیده است".to_string());
+        }
+        if sub.3 <= 0 {
+            return Err("تعداد جلسات اشتراک به پایان رسیده است".to_string());
+        }
+
+        let behavior_str: String = conn
+            .query_row("SELECT value FROM settings WHERE key = 'behavior'", [], |r| r.get(0))
+            .unwrap_or_else(|_| "{}".to_string());
+        let behavior: Value = serde_json::from_str(&behavior_str).unwrap_or_default();
+        let locker_algo = behavior["locker_algorithm"].as_str().unwrap_or("circular");
+
+        let new_rem = (sub.3 - 1).max(0);
+        let _ = conn.execute("UPDATE subscriptions SET remaining_sessions = ?1 WHERE id = ?2", params![new_rem, sub.0]);
+        let locker_num = allocate_locker(&conn, locker_algo, Some(member_id), "");
+        conn.execute(
+            "INSERT INTO checkins (member_id, subscription_id, sans_id, locker_number, auth_type, checkin_date, enter_time, sessions_left_after, status)
+             VALUES (?1,?2,?3,?4,'manual',?5,?6,?7,'inside')",
+            params![member_id, sub.0, sub.1, locker_num, today, now_t, new_rem],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let locker_dev: Option<(i64, String)> = conn
+            .query_row("SELECT id, ip FROM devices WHERE role = 'locker' AND is_enabled = 1 LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok();
+        let pkt = if let (Some(ln), Some((lid, lip))) = (locker_num, locker_dev) {
+            Some((lip, build_set_commod_packet(lid as u16, ln as u16)))
+        } else {
+            None
+        };
+        let m = format!(
+            "ورود دستی {full_name} ثبت شد — {}",
+            locker_num.map(|n| format!("کمد {n}")).unwrap_or_else(|| "بدون کمد".to_string())
+        );
+        (m, pkt)
+    };
+
+    if let Some((ip, pkt)) = locker_pkt {
+        let _ = hub.send_to_ip(&ip, pkt).await;
+    }
+    Ok(msg)
+}
