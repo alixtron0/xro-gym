@@ -627,22 +627,24 @@ pub async fn create_drop_in(
         )
         .map_err(|e| e.to_string())?;
 
-        conn.execute(
-            "INSERT INTO transactions (member_name, tx_type, tx_date, tx_time, sans_title, plan_title, total_amount, paid_pos, paid_cash, paid_card_to_card, card_to_card_account, paid_total, note)
-             VALUES (?1, 'drop_in', ?2, ?3, 'سانس آزاد', 'تک‌جلسه‌ای', ?4, ?5, ?6, ?7, ?8, ?4, ?9)",
-            params![
-                guest,
-                today_str(),
-                now_time_str(),
-                paid_total,
-                input.paid_pos,
-                input.paid_cash,
-                input.paid_card_to_card,
-                input.card_to_card_account,
-                input.note
-            ],
-        )
-        .map_err(|e| e.to_string())?;
+        if !input.dev_mode {
+            conn.execute(
+                "INSERT INTO transactions (member_name, tx_type, tx_date, tx_time, sans_title, plan_title, total_amount, paid_pos, paid_cash, paid_card_to_card, card_to_card_account, paid_total, note)
+                 VALUES (?1, 'drop_in', ?2, ?3, 'سانس آزاد', 'تک‌جلسه‌ای', ?4, ?5, ?6, ?7, ?8, ?4, ?9)",
+                params![
+                    guest,
+                    today_str(),
+                    now_time_str(),
+                    paid_total,
+                    input.paid_pos,
+                    input.paid_cash,
+                    input.paid_card_to_card,
+                    input.card_to_card_account,
+                    input.note
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
 
         let locker_dev: Option<(i64, String)> = conn
             .query_row(

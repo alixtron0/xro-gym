@@ -359,17 +359,18 @@ pub fn register_subscription(
         0
     };
 
-    let total_price = if member.is_dev {
+    let skip_mali = member.is_dev || input.dev_mode;
+    let total_price = if skip_mali {
         0
     } else {
         (plan_price + card_fee + program_fee - input.discount).max(0)
     };
-    let paid_total = if member.is_dev {
+    let paid_total = if skip_mali {
         0
     } else {
         input.paid_pos + input.paid_cash + input.paid_card_to_card
     };
-    let debt_amount = if member.is_dev {
+    let debt_amount = if skip_mali {
         0
     } else {
         (total_price - paid_total).max(0)
@@ -428,7 +429,7 @@ pub fn register_subscription(
         _ => "register",
     };
 
-    if !member.is_dev {
+    if !skip_mali {
         conn.execute(
             "INSERT INTO transactions (member_id, member_name, subscription_id, tx_type, tx_date, tx_time,
              sans_title, plan_title, plan_price, card_fee, program_fee, discount, total_amount,
@@ -538,43 +539,46 @@ pub fn settle_debt(state: State<'_, DbState>, input: SettleDebtInput) -> Result<
         )
         .map_err(|_| "اشتراک بدهکار یافت نشد".to_string())?;
 
+    let skip_mali = member.is_dev || input.dev_mode;
     let paid = input.paid_pos + input.paid_cash + input.paid_card_to_card;
-    if paid <= 0 {
+    if !skip_mali && paid <= 0 {
         return Err("مبلغ تسویه باید بزرگ‌تر از صفر باشد".to_string());
     }
-    let new_debt = (current_debt - paid).max(0);
+    let new_debt = if skip_mali { 0 } else { (current_debt - paid).max(0) };
 
     conn.execute(
         "UPDATE subscriptions SET debt_amount = ?1, paid_total = paid_total + ?2 WHERE id = ?3",
-        params![new_debt, paid, input.subscription_id],
+        params![new_debt, if skip_mali { 0 } else { paid }, input.subscription_id],
     )
     .map_err(|e| e.to_string())?;
 
-    conn.execute(
-        "INSERT INTO transactions (member_id, member_name, subscription_id, tx_type, tx_date, tx_time,
-         sans_title, plan_title, total_amount, paid_pos, paid_cash, paid_card_to_card, card_to_card_account, paid_total,
-         debt_created, settled_debt_origin_date, note, operator_name)
-         VALUES (?1,?2,?3,'debt_settlement',?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,0,?14,?15,?16)",
-        params![
-            input.member_id,
-            full_name,
-            input.subscription_id,
-            today_str(),
-            now_time_str(),
-            sans_title,
-            plan_title,
-            paid,
-            input.paid_pos,
-            input.paid_cash,
-            input.paid_card_to_card,
-            input.card_to_card_account,
-            paid,
-            origin_date,
-            input.note,
-            input.operator_name
-        ],
-    )
-    .map_err(|e| e.to_string())?;
+    if !skip_mali {
+        conn.execute(
+            "INSERT INTO transactions (member_id, member_name, subscription_id, tx_type, tx_date, tx_time,
+             sans_title, plan_title, total_amount, paid_pos, paid_cash, paid_card_to_card, card_to_card_account, paid_total,
+             debt_created, settled_debt_origin_date, note, operator_name)
+             VALUES (?1,?2,?3,'debt_settlement',?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,0,?14,?15,?16)",
+            params![
+                input.member_id,
+                full_name,
+                input.subscription_id,
+                today_str(),
+                now_time_str(),
+                sans_title,
+                plan_title,
+                paid,
+                input.paid_pos,
+                input.paid_cash,
+                input.paid_card_to_card,
+                input.card_to_card_account,
+                paid,
+                origin_date,
+                input.note,
+                input.operator_name
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
 
     Ok(new_debt)
 }

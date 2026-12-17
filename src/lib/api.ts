@@ -55,6 +55,7 @@ export const api = {
     card_to_card_account: string;
     note: string;
     operator_name: string;
+    dev_mode?: boolean;
   }) => invoke<Subscription>("register_subscription", { input }),
 
   activateSubscriptionNow: (subscriptionId: number) =>
@@ -73,6 +74,7 @@ export const api = {
     card_to_card_account: string;
     note: string;
     operator_name: string;
+    dev_mode?: boolean;
   }) => invoke<number>("settle_debt", { input }),
 
   editSubscription: (
@@ -115,6 +117,7 @@ export const api = {
     manual_locker_number: number | null;
     temp_finger_slot: number | null;
     note: string;
+    dev_mode?: boolean;
   }) => invoke<number | null>("create_drop_in", { input }),
   startDropInFingerEnroll: () => invoke<number>("start_drop_in_finger_enroll"),
   endSansCheckoutAll: (sansId: number | null) =>

@@ -63,6 +63,8 @@ export default function App() {
     { key: string; label: string; memberId: number | null; prefillCard?: number | null; alertReason?: string | null }[]
   >([]);
   const [devMode, setDevMode] = useState(false);
+  const devModeRef = useRef(false);
+  devModeRef.current = devMode;
   const heldKeysRef = useRef<Set<string>>(new Set());
   const devSeqRef = useRef("");
   const [dropInOpen, setDropInOpen] = useState(false);
@@ -301,7 +303,7 @@ export default function App() {
 
   const navigate = (target: PageId) => {
     const curSettings = settingsRef.current;
-    if (!curSettings) {
+    if (!curSettings || devModeRef.current) {
       setPage(target);
       return;
     }
@@ -322,7 +324,7 @@ export default function App() {
   };
 
   const handleSelectSansFilter = (val: string) => {
-    if (settings?.security.lock_desk_sans_filter) {
+    if (!devModeRef.current && settings?.security.lock_desk_sans_filter) {
       setPendingLock({ title: "فیلتر سانس", onUnlock: () => setSansFilter(val) });
     } else {
       setSansFilter(val);
@@ -338,7 +340,7 @@ export default function App() {
   };
 
   const handleOpenDropIn = () => {
-    if (settings?.security.lock_drop_in) {
+    if (!devModeRef.current && settings?.security.lock_drop_in) {
       setPendingLock({ title: "سانس آزاد", onUnlock: () => setDropInOpen(true) });
     } else {
       setDropInOpen(true);
@@ -622,6 +624,7 @@ export default function App() {
         <DropInModal
           defaultPrice={settings.prices.drop_in_price}
           bankCards={bankCards}
+          devMode={devMode}
           onClose={() => setDropInOpen(false)}
           onCreated={(m) => {
             showToast(m);

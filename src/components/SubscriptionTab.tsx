@@ -7,6 +7,7 @@ import { Checkbox, Select } from "./ui/Controls";
 
 interface Props {
   member: Member;
+  devMode?: boolean;
   sansList: Sans[];
   plans: Plan[];
   bankCards: BankCard[];
@@ -17,6 +18,7 @@ interface Props {
 
 export function SubscriptionTab({
   member,
+  devMode = false,
   sansList,
   plans,
   bankCards,
@@ -95,6 +97,7 @@ export function SubscriptionTab({
         card_to_card_account: paidC2c > 0 ? c2cAccount : "",
         note,
         operator_name: "اپراتور",
+        dev_mode: devMode,
       });
       onToast(
         created.status === "reserved"
@@ -136,6 +139,7 @@ export function SubscriptionTab({
       card_to_card_account: sC2c > 0 ? sC2cAccount : "",
       note: "تسویه بدهی",
       operator_name: "اپراتور",
+      dev_mode: devMode,
     });
     onToast("تسویه بدهی ثبت شد");
     setSettleSub(null);
@@ -145,6 +149,11 @@ export function SubscriptionTab({
 
   return (
     <div className="space-y-5">
+      {(devMode || member.is_dev) && (
+        <div className="rounded-xl bg-indigo-500/15 border border-indigo-400/40 px-4 py-2.5 text-xs font-bold text-indigo-200">
+          حالت Dev فعال است — هیچ مبلغی در بخش مالی و دفتر مدیریت ثبت نمی‌شود.
+        </div>
+      )}
       {activeSub && (
         <div className="rounded-2xl border border-sky-500/30 bg-[#0e1f38] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

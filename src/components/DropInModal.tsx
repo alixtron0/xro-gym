@@ -9,11 +9,12 @@ import { Checkbox, Select } from "./ui/Controls";
 interface Props {
   defaultPrice: number;
   bankCards: BankCard[];
+  devMode?: boolean;
   onClose: () => void;
   onCreated: (msg: string) => void;
 }
 
-export function DropInModal({ defaultPrice, bankCards, onClose, onCreated }: Props) {
+export function DropInModal({ defaultPrice, bankCards, devMode = false, onClose, onCreated }: Props) {
   const [guestName, setGuestName] = useState("");
   const [paidPos, setPaidPos] = useState(defaultPrice);
   const [paidCash, setPaidCash] = useState(0);
@@ -86,6 +87,7 @@ export function DropInModal({ defaultPrice, bankCards, onClose, onCreated }: Pro
         manual_locker_number: manualLocker ? Number(manualLocker) : null,
         temp_finger_slot: tempFingerSlot,
         note,
+        dev_mode: devMode,
       });
       onCreated(
         locker ? `سانس آزاد ثبت شد — کمد شماره ${locker}` : "سانس آزاد ثبت شد"

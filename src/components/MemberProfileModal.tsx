@@ -74,7 +74,7 @@ export function MemberProfileModal({
   const [birthDate, setBirthDate] = useState("");
   const [notes, setNotes] = useState("");
   const [isBlocked, setIsBlocked] = useState(false);
-  const [isDev, setIsDev] = useState(false);
+  const [isDev, setIsDev] = useState(!memberId && devMode);
   const [cardNumber, setCardNumber] = useState<number | null>(prefillCardNumber ?? null);
   const [waitingForCard, setWaitingForCard] = useState(false);
   const [waitingForFinger, setWaitingForFinger] = useState(false);
@@ -617,6 +617,7 @@ export function MemberProfileModal({
           {tab === "subs" && member && (
             <SubscriptionTab
               member={member}
+              devMode={devMode}
               sansList={sansList}
               plans={plans}
               bankCards={bankCards}

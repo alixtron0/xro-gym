@@ -38,6 +38,28 @@ pub fn run() {
                 }
             }
 
+            // Support headless one-shot cleanup of leaked dev transactions: xro-gym.exe --clean-dev-tx
+            if args.iter().any(|a| a == "--clean-dev-tx") {
+                let del_dev = conn
+                    .execute(
+                        "DELETE FROM transactions WHERE member_id IN (SELECT id FROM members WHERE is_dev = 1 OR id > 4511)",
+                        [],
+                    )
+                    .unwrap_or(0);
+                let _ = conn.execute(
+                    "UPDATE members SET is_dev = 1 WHERE id > 4511",
+                    [],
+                );
+                let upd_sub = conn
+                    .execute(
+                        "UPDATE subscriptions SET plan_price = 0, card_fee = 0, program_fee = 0, total_price = 0, paid_total = 0, debt_amount = 0 WHERE member_id IN (SELECT id FROM members WHERE is_dev = 1)",
+                        [],
+                    )
+                    .unwrap_or(0);
+                println!("Cleaned {del_dev} dev transaction(s) and zeroed {upd_sub} dev subscription(s).");
+                std::process::exit(0);
+            }
+
             let tcp_port: u16 = conn
                 .query_row("SELECT value FROM settings WHERE key = 'behavior'", [], |r| {
                     r.get::<_, String>(0)

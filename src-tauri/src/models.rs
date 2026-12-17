@@ -138,6 +138,8 @@ pub struct RegisterSubscriptionInput {
     pub card_to_card_account: String,
     pub note: String,
     pub operator_name: String,
+    #[serde(default)]
+    pub dev_mode: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +152,8 @@ pub struct SettleDebtInput {
     pub card_to_card_account: String,
     pub note: String,
     pub operator_name: String,
+    #[serde(default)]
+    pub dev_mode: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -285,6 +289,8 @@ pub struct DropInInput {
     pub manual_locker_number: Option<i64>,
     pub temp_finger_slot: Option<i64>,
     pub note: String,
+    #[serde(default)]
+    pub dev_mode: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

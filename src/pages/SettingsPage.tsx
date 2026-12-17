@@ -34,6 +34,7 @@ import type {
   SettingsMap,
 } from "../types";
 import { Checkbox, Select } from "../components/ui/Controls";
+import { TimePicker } from "../components/ui/TimePicker";
 
 interface Props {
   settings: SettingsMap;
@@ -417,17 +418,15 @@ export function SettingsPage({
                 placeholder="نام سانس"
                 className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2.5 text-sm"
               />
-              <input
-                type="time"
+              <TimePicker
                 value={newSans.start_time}
-                onChange={(e) => setNewSans({ ...newSans, start_time: e.target.value })}
-                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2.5 text-sm"
+                onChange={(v) => setNewSans({ ...newSans, start_time: v })}
+                placeholder="ساعت شروع"
               />
-              <input
-                type="time"
+              <TimePicker
                 value={newSans.end_time}
-                onChange={(e) => setNewSans({ ...newSans, end_time: e.target.value })}
-                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2.5 text-sm"
+                onChange={(v) => setNewSans({ ...newSans, end_time: v })}
+                placeholder="ساعت پایان"
               />
               <Select
                 value={newSans.allowed_gender}
@@ -443,26 +442,57 @@ export function SettingsPage({
                 onChange={(v) => setNewSans({ ...newSans, cross_entry_mode: v })}
                 options={[
                   { value: "same_only", label: "فقط همین سانس" },
+                  { value: "custom", label: "سانس‌های انتخابی" },
                   { value: "all", label: "مجاز در همه سانس‌ها" },
                 ]}
               />
+              {newSans.cross_entry_mode === "custom" && (
+                <div className="md:col-span-5 flex flex-wrap items-center gap-4 rounded-xl bg-[#0c1728] border border-sky-500/30 px-3.5 py-2.5">
+                  <span className="text-xs font-bold text-sky-300">
+                    مجاز به ورود در سانس‌های دیگر:
+                  </span>
+                  {sansList
+                    .filter((s) => s.is_active && s.id !== newSans.id)
+                    .map((s) => {
+                      const ids = newSans.allowed_other_sans_ids ?? [];
+                      const checked = ids.includes(s.id);
+                      return (
+                        <Checkbox
+                          key={s.id}
+                          checked={checked}
+                          onChange={(on) =>
+                            setNewSans({
+                              ...newSans,
+                              allowed_other_sans_ids: on
+                                ? [...ids, s.id]
+                                : ids.filter((x) => x !== s.id),
+                            })
+                          }
+                          label={s.title}
+                        />
+                      );
+                    })}
+                </div>
+              )}
               <div className="md:col-span-5 grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-slate-400 shrink-0">شروع پنجشنبه (اختیاری):</span>
-                  <input
-                    type="time"
+                  <TimePicker
+                    className="flex-1"
                     value={newSans.thu_start_time ?? ""}
-                    onChange={(e) => setNewSans({ ...newSans, thu_start_time: e.target.value })}
-                    className="flex-1 rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                    onChange={(v) => setNewSans({ ...newSans, thu_start_time: v })}
+                    placeholder="مثل روزهای عادی"
+                    allowClear
                   />
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-slate-400 shrink-0">پایان پنجشنبه (اختیاری):</span>
-                  <input
-                    type="time"
+                  <TimePicker
+                    className="flex-1"
                     value={newSans.thu_end_time ?? ""}
-                    onChange={(e) => setNewSans({ ...newSans, thu_end_time: e.target.value })}
-                    className="flex-1 rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                    onChange={(v) => setNewSans({ ...newSans, thu_end_time: v })}
+                    placeholder="مثل روزهای عادی"
+                    allowClear
                   />
                 </div>
               </div>
@@ -520,7 +550,16 @@ export function SettingsPage({
                         ? ` (پنجشنبه: ${s.thu_start_time || s.start_time} تا ${s.thu_end_time || s.end_time})`
                         : ""}{" "}
                       • {s.allowed_gender === "male" ? "فقط آقا" : s.allowed_gender === "female" ? "فقط خانم" : "هر دو"} •{" "}
-                      {s.cross_entry_mode === "all" ? "همه سانس‌ها" : "فقط همین سانس"}
+                      {s.cross_entry_mode === "all"
+                        ? "همه سانس‌ها"
+                        : s.cross_entry_mode === "custom"
+                        ? `مجاز در: ${
+                            (s.allowed_other_sans_ids ?? [])
+                              .map((id) => sansList.find((x) => x.id === id)?.title)
+                              .filter(Boolean)
+                              .join("، ") || "فقط همین سانس"
+                          }`
+                        : "فقط همین سانس"}
                     </span>
                   </div>
                   <div className="flex gap-1.5">
