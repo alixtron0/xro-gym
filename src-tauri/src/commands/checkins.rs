@@ -4,7 +4,7 @@ use crate::db::DbState;
 use crate::models::{CheckinRow, DropInInput, ScanOutcome};
 use crate::protocol::{
     build_delete_finger, build_enter_packet, build_exit_packet, build_no_operation,
-    build_set_commod_packet, build_set_first_finger,
+    build_request_commod_packet, build_set_first_finger,
 };
 use crate::sensor::{PendingFingerEnroll, SensorHub};
 use chrono::Datelike;
@@ -49,6 +49,8 @@ pub async fn handle_scan(
     card_or_finger_id: i64,
     auth_type: String,
     device_id: i64,
+    source_ip: Option<String>,
+    cmd_low: Option<u8>,
 ) -> Result<ScanOutcome, String> {
     let mut packets_to_send: Vec<(String, Vec<u8>)> = Vec::new();
 
@@ -62,9 +64,36 @@ pub async fn handle_scan(
         let show_profile = behavior["show_profile_on_scan"].as_bool().unwrap_or(false);
         let locker_algo = behavior["locker_algorithm"].as_str().unwrap_or("circular");
 
-        let (dev_ip, dev_role): (String, String) = conn
-            .query_row("SELECT ip, role FROM devices WHERE id = ?1", params![device_id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .unwrap_or_else(|_| ("192.168.1.60".to_string(), "entrance".to_string()));
+        let src_ip = source_ip.unwrap_or_default();
+        let (mut dev_ip, mut dev_role): (String, String) = if !src_ip.is_empty() {
+            conn.query_row(
+                "SELECT ip, role FROM devices WHERE ip = ?1 LIMIT 1",
+                params![src_ip],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .or_else(|_| {
+                conn.query_row(
+                    "SELECT ip, role FROM devices WHERE id = ?1 LIMIT 1",
+                    params![device_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+            })
+            .unwrap_or_else(|_| (src_ip.clone(), "entrance".to_string()))
+        } else {
+            conn.query_row(
+                "SELECT ip, role FROM devices WHERE id = ?1 LIMIT 1",
+                params![device_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or_else(|_| ("192.168.1.60".to_string(), "entrance".to_string()))
+        };
+        if !src_ip.is_empty() {
+            dev_ip = src_ip;
+        }
+        // CmdL == 0x01 is always SimpleCabinet (locker sensor) in Gym3 protocol
+        if cmd_low == Some(0x01) {
+            dev_role = "locker".to_string();
+        }
         let locker_dev: Option<(i64, String)> = conn
             .query_row(
                 "SELECT id, ip FROM devices WHERE role = 'locker' AND is_enabled = 1 LIMIT 1",
@@ -83,7 +112,10 @@ pub async fn handle_scan(
                 )
                 .ok();
             if let Some((ln, gname)) = guest_locker {
-                packets_to_send.push((dev_ip, build_set_commod_packet(device_id as u16, ln as u16)));
+                packets_to_send.push((
+                    dev_ip,
+                    build_request_commod_packet(device_id as u16, ln as u16, card_or_finger_id as u32, 0),
+                ));
                 return Ok(ScanOutcome {
                     action: "open_locker".to_string(),
                     alert_reason: None,
@@ -141,6 +173,20 @@ pub async fn handle_scan(
         };
 
         let Some(mid) = member_id else {
+            if dev_role == "locker" {
+                packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 11)));
+                return Ok(ScanOutcome {
+                    action: "no_locker".to_string(),
+                    alert_reason: None,
+                    member_id: None,
+                    card_number: card_or_finger_id,
+                    auth_type,
+                    locker_number: None,
+                    open_profile: false,
+                    open_register: false,
+                    message: format!("کمد فعالی برای کد {card_or_finger_id} ثبت نشده است"),
+                });
+            }
             packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 10)));
             return Ok(ScanOutcome {
                 action: "raw_card".to_string(),
@@ -185,7 +231,10 @@ pub async fn handle_scan(
                 )
                 .ok();
             if let Some(ln) = assigned {
-                packets_to_send.push((dev_ip, build_set_commod_packet(device_id as u16, ln as u16)));
+                packets_to_send.push((
+                    dev_ip,
+                    build_request_commod_packet(device_id as u16, ln as u16, card_or_finger_id as u32, 0),
+                ));
                 return Ok(ScanOutcome {
                     action: "open_locker".to_string(),
                     alert_reason: None,
@@ -418,9 +467,6 @@ pub async fn handle_scan(
                 &full_name,
             );
             packets_to_send.push((dev_ip, enter_pkt));
-            if let (Some(ln), Some((lid, lip))) = (locker_num, locker_dev) {
-                packets_to_send.push((lip, build_set_commod_packet(lid as u16, ln as u16)));
-            }
 
             ScanOutcome {
                 action: "enter".to_string(),
@@ -670,7 +716,9 @@ pub async fn create_drop_in(
     };
 
     if let (Some(ln), Some((lid, lip))) = (locker_num, locker_dev) {
-        let _ = hub.send_to_ip(&lip, build_set_commod_packet(lid as u16, ln as u16)).await;
+        let _ = hub
+            .send_to_ip(&lip, build_request_commod_packet(lid as u16, ln as u16, 100_000_000, 0))
+            .await;
     }
 
     Ok(locker_num)
@@ -775,7 +823,10 @@ pub async fn manual_checkin(
             .query_row("SELECT id, ip FROM devices WHERE role = 'locker' AND is_enabled = 1 LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .ok();
         let pkt = if let (Some(ln), Some((lid, lip))) = (locker_num, locker_dev) {
-            Some((lip, build_set_commod_packet(lid as u16, ln as u16)))
+            Some((
+                lip,
+                build_request_commod_packet(lid as u16, ln as u16, 100_000_000, 0),
+            ))
         } else {
             None
         };

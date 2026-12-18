@@ -114,12 +114,16 @@ export default function App() {
       device_id: number;
       card_or_finger_id: number;
       auth_type: string;
+      raw_cmd_low?: number;
+      source_ip?: string;
     }>("sensor-scan", async (ev) => {
       if (capturingCardRef.current) return;
       await processScan(
         ev.payload.card_or_finger_id,
         ev.payload.auth_type,
-        ev.payload.device_id
+        ev.payload.device_id,
+        ev.payload.source_ip,
+        ev.payload.raw_cmd_low
       );
     });
 
@@ -277,9 +281,15 @@ export default function App() {
     setProfileModal(next);
   };
 
-  const processScan = async (cardOrFingerId: number, authType: string, deviceId = 9) => {
+  const processScan = async (
+    cardOrFingerId: number,
+    authType: string,
+    deviceId = 9,
+    sourceIp?: string,
+    cmdLow?: number
+  ) => {
     try {
-      const res = await api.handleScan(cardOrFingerId, authType, deviceId);
+      const res = await api.handleScan(cardOrFingerId, authType, deviceId, sourceIp, cmdLow);
       showToast(res.message);
       await loadAll();
       if (res.open_register) {

@@ -99,8 +99,20 @@ export const api = {
   getMemberCheckins: (memberId: number) =>
     invoke<CheckinRow[]>("get_member_checkins", { memberId }),
 
-  handleScan: (cardOrFingerId: number, authType: string, deviceId = 9) =>
-    invoke<ScanOutcome>("handle_scan", { cardOrFingerId, authType, deviceId }),
+  handleScan: (
+    cardOrFingerId: number,
+    authType: string,
+    deviceId = 9,
+    sourceIp?: string,
+    cmdLow?: number
+  ) =>
+    invoke<ScanOutcome>("handle_scan", {
+      cardOrFingerId,
+      authType,
+      deviceId,
+      sourceIp,
+      cmdLow,
+    }),
   listTodayCheckins: (date?: string) =>
     invoke<CheckinRow[]>("list_today_checkins", { date }),
   manualCheckin: (memberId: number) =>

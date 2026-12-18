@@ -8,6 +8,8 @@ pub struct ParsedScanPacket {
     pub auth_type: String,
     pub raw_cmd_high: u8,
     pub raw_cmd_low: u8,
+    #[serde(default)]
+    pub source_ip: String,
 }
 
 #[derive(Debug, Clone)]
@@ -105,6 +107,7 @@ pub fn parse_packet(buf: &[u8]) -> Option<ParsedScanPacket> {
         auth_type,
         raw_cmd_high: cmd_h,
         raw_cmd_low: cmd_l,
+        source_ip: String::new(),
     })
 }
 
@@ -231,6 +234,7 @@ pub fn build_exit_packet(
     pkt
 }
 
+#[allow(dead_code)]
 pub fn build_set_commod_packet(device_id: u16, locker_number: u16) -> Vec<u8> {
     let mut pkt = vec![0u8; 11];
     pkt[0] = 0xAB;
@@ -241,6 +245,30 @@ pub fn build_set_commod_packet(device_id: u16, locker_number: u16) -> Vec<u8> {
     pkt[6..8].copy_from_slice(&device_id.to_be_bytes());
     pkt[8..10].copy_from_slice(&locker_number.to_be_bytes());
     pkt[10] = xor_checksum(&pkt[..10]);
+    pkt
+}
+
+// Exact 26-byte RequestCommod packet (CmdH=0x05, CmdL=0x04) used by Gym3 to open lockers
+// on SimpleCabinet (DeviceType=6): card_id=member card on scan, or 100_000_000 for remote open.
+pub fn build_request_commod_packet(
+    device_id: u16,
+    locker_number: u16,
+    card_id: u32,
+    msg_code: u8,
+) -> Vec<u8> {
+    let mut pkt = vec![0u8; 26];
+    pkt[0] = 0xAB;
+    pkt[1] = 0xBA;
+    pkt[2..4].copy_from_slice(&26u16.to_be_bytes());
+    pkt[4] = 0x05;
+    pkt[5] = 0x04;
+    pkt[6..8].copy_from_slice(&device_id.to_be_bytes());
+    pkt[8..12].copy_from_slice(&card_id.to_be_bytes());
+    pkt[12..14].copy_from_slice(&locker_number.to_be_bytes());
+    pkt[14] = 0x17;
+    pkt[15] = 0x37;
+    pkt[24] = msg_code;
+    pkt[25] = xor_checksum(&pkt[..25]);
     pkt
 }
 

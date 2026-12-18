@@ -1,9 +1,10 @@
-use crate::commands::{add_audit_log, now_time_str, today_str};
+use crate::commands::{add_audit_log, now_time_str};
 use crate::db::DbState;
 use crate::models::Locker;
-use crate::protocol::build_set_commod_packet;
+use crate::protocol::build_request_commod_packet;
 use crate::sensor::SensorHub;
 use rusqlite::params;
+use std::time::Duration;
 use tauri::State;
 
 #[tauri::command]
@@ -47,8 +48,8 @@ pub fn update_locker_status(
     if status == "free" {
         // Also automatically check out any user currently inside holding this locker
         let _ = conn.execute(
-            "UPDATE checkins SET exit_time = ?1, status = 'exited' WHERE checkin_date = ?2 AND locker_number = ?3 AND status = 'inside'",
-            params![now_time_str(), today_str(), number],
+            "UPDATE checkins SET exit_time = ?1, status = 'exited' WHERE checkin_date >= ?2 AND locker_number = ?3 AND status = 'inside'",
+            params![now_time_str(), &state.session_date, number],
         );
         conn.execute(
             "UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', note = ?1, last_released_at = datetime('now','localtime') WHERE number = ?2",
@@ -111,7 +112,7 @@ pub async fn open_locker(
         dev
     };
 
-    let pkt = build_set_commod_packet(dev_id as u16, number as u16);
+    let pkt = build_request_commod_packet(dev_id as u16, number as u16, 100_000_000, 0);
     hub.send_to_ip(&dev_ip, pkt).await?;
     Ok(format!("فرمان باز کردن کمد {number} ارسال شد"))
 }
@@ -119,13 +120,12 @@ pub async fn open_locker(
 #[tauri::command]
 pub fn bulk_release_lockers(state: State<'_, DbState>, numbers: Vec<i64>) -> Result<i64, String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
-    let today = today_str();
     let now_t = now_time_str();
     let mut count = 0;
     for num in &numbers {
         let _ = conn.execute(
-            "UPDATE checkins SET exit_time = ?1, status = 'exited' WHERE checkin_date = ?2 AND locker_number = ?3 AND status = 'inside'",
-            params![now_t, today, num],
+            "UPDATE checkins SET exit_time = ?1, status = 'exited' WHERE checkin_date >= ?2 AND locker_number = ?3 AND status = 'inside'",
+            params![now_t, &state.session_date, num],
         );
         let _ = conn.execute(
             "UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', last_released_at = datetime('now','localtime') WHERE number = ?1 AND status = 'occupied'",
@@ -160,9 +160,12 @@ pub async fn bulk_open_lockers(
         })
         .unwrap_or((4, "192.168.1.70".to_string()))
     };
-    for num in &numbers {
-        let pkt = build_set_commod_packet(dev_id as u16, *num as u16);
+    for (i, num) in numbers.iter().enumerate() {
+        let pkt = build_request_commod_packet(dev_id as u16, *num as u16, 100_000_000, 0);
         let _ = hub.send_to_ip(&dev_ip, pkt).await;
+        if i + 1 < numbers.len() {
+            tokio::time::sleep(Duration::from_millis(550)).await;
+        }
     }
     Ok(format!("فرمان باز کردن {} کمد ارسال شد", numbers.len()))
 }

@@ -260,8 +260,13 @@ pub fn start_sensor_server(app: AppHandle, hub: SensorHub, port: u16) {
                                     handle_sync_hello_frame(&hub_clone, &ip_clone, &frame).await;
                                 } else if frame[4] == 0x07 {
                                     // Keepalive / NoOperation from sensor: ignore cleanly
-                                } else if let Some(parsed) = parse_packet(&frame) {
-                                    if parsed.raw_cmd_high == 0x01 && parsed.raw_cmd_low == 0x00 {
+                                } else if let Some(mut parsed) = parse_packet(&frame) {
+                                    // 01 00 = entrance scan, 01 01 = SimpleCabinet (locker) scan, 01 06 / 05 00 = alt scan
+                                    let is_scan = (parsed.raw_cmd_high == 0x01
+                                        && matches!(parsed.raw_cmd_low, 0x00 | 0x01 | 0x06))
+                                        || (parsed.raw_cmd_high == 0x05 && parsed.raw_cmd_low == 0x00);
+                                    if is_scan {
+                                        parsed.source_ip = ip_clone.clone();
                                         let _ = app_clone.emit("sensor-scan", parsed);
                                     }
                                 }
