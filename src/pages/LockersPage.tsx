@@ -182,9 +182,9 @@ export function LockersPage({ onToast, onChanged, refreshTick }: Props) {
             l.status === "occupied"
               ? "bg-sky-600 text-white border-sky-700"
               : l.status === "broken"
-              ? "bg-amber-500/15 text-amber-200 border-amber-500/30"
+              ? "bg-amber-500/15 text-amber-200 border-amber-500/35"
               : l.status === "disabled"
-              ? "bg-[#132440] text-slate-400 border-[#1a2e4d]"
+              ? "bg-purple-500/15 text-purple-200 border-purple-500/35"
               : "bg-[#0c1728] text-slate-100 border-[#1a2e4d] hover:border-sky-400";
           const owner = l.current_member_name || l.current_guest_name;
 
@@ -210,8 +210,8 @@ export function LockersPage({ onToast, onChanged, refreshTick }: Props) {
                   </span>
                 ) : (
                   <>
-                    {l.status === "broken" && <Wrench className="w-4 h-4 text-amber-600" />}
-                    {l.status === "disabled" && <Ban className="w-4 h-4 text-slate-400" />}
+                    {l.status === "broken" && <Wrench className="w-4 h-4 text-amber-400" />}
+                    {l.status === "disabled" && <Ban className="w-4 h-4 text-purple-400" />}
                     {l.status === "free" && <CheckCircle2 className="w-4 h-4 text-emerald-500" />}
                   </>
                 )}
@@ -260,18 +260,36 @@ export function LockersPage({ onToast, onChanged, refreshTick }: Props) {
               >
                 آزاد کردن و خروج
               </button>
-              <button
-                onClick={() => setStatus(selected.number, "broken", "خراب")}
-                className="py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-bold"
-              >
-                کمد خراب است
-              </button>
-              <button
-                onClick={() => setStatus(selected.number, "disabled", "غیرفعال")}
-                className="py-2.5 rounded-xl bg-[#132440] hover:bg-[#223b66] text-slate-200 font-bold"
-              >
-                واگذار نشود
-              </button>
+              {selected.status === "broken" ? (
+                <button
+                  onClick={() => setStatus(selected.number, "free", "")}
+                  className="py-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-bold"
+                >
+                  برداشتن حالت خراب
+                </button>
+              ) : (
+                <button
+                  onClick={() => setStatus(selected.number, "broken", "خراب")}
+                  className="py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 font-bold"
+                >
+                  کمد خراب است
+                </button>
+              )}
+              {selected.status === "disabled" ? (
+                <button
+                  onClick={() => setStatus(selected.number, "free", "")}
+                  className="py-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-bold"
+                >
+                  برداشتن واگذار نشود
+                </button>
+              ) : (
+                <button
+                  onClick={() => setStatus(selected.number, "disabled", "واگذار نشود")}
+                  className="py-2.5 rounded-xl bg-purple-600/25 hover:bg-purple-600/35 text-purple-200 border border-purple-500/45 font-bold"
+                >
+                  واگذار نشود
+                </button>
+              )}
             </div>
             <button
               onClick={() => setSelected(null)}

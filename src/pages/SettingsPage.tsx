@@ -1,4 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  disable as disableAutostart,
+  enable as enableAutostart,
+  isEnabled as isAutostartEnabled,
+} from "@tauri-apps/plugin-autostart";
 import {
   Activity,
   CheckCircle2,
@@ -33,7 +38,7 @@ import type {
   Sans,
   SettingsMap,
 } from "../types";
-import { Checkbox, Select } from "../components/ui/Controls";
+import { Checkbox, Select, Switch } from "../components/ui/Controls";
 import { TimePicker } from "../components/ui/TimePicker";
 
 interface Props {
@@ -103,6 +108,11 @@ export function SettingsPage({
 
   const [oldPin, setOldPin] = useState("");
   const [newPin, setNewPin] = useState("");
+  const [autostartOn, setAutostartOn] = useState(false);
+
+  useEffect(() => {
+    isAutostartEnabled().then(setAutostartOn).catch(() => {});
+  }, []);
 
   const saveKey = async (key: string, val: unknown) => {
     await api.saveSetting(key, val);
@@ -1027,6 +1037,28 @@ export function SettingsPage({
               >
                 ذخیره
               </button>
+
+              <div className="pt-4 border-t border-[#152642] space-y-2.5">
+                <h4 className="font-bold text-sm text-slate-100">اجرای خودکار با ویندوز</h4>
+                <Switch
+                  checked={autostartOn}
+                  onChange={async (on) => {
+                    try {
+                      if (on) await enableAutostart();
+                      else await disableAutostart();
+                      setAutostartOn(on);
+                      onToast(
+                        on
+                          ? "برنامه روی استارتاپ ویندوز تنظیم شد"
+                          : "اجرای خودکار با ویندوز غیرفعال شد"
+                      );
+                    } catch (e) {
+                      onToast(String(e));
+                    }
+                  }}
+                  label="اجرای خودکار XRO-GYM هنگام روشن شدن سیستم"
+                />
+              </div>
 
               <div className="pt-4 border-t border-[#152642] space-y-2.5">
                 <h4 className="font-bold text-sm text-slate-100">تغییر رمز مدیریت</h4>

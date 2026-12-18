@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import {
   Activity,
+  AlertTriangle,
   BookOpen,
   Clock,
   Dumbbell,
   KeyRound,
+  Minus,
   Settings,
+  Square,
   TrendingUp,
   User,
   Users,
@@ -68,15 +72,22 @@ export default function App() {
   const heldKeysRef = useRef<Set<string>>(new Set());
   const devSeqRef = useRef("");
   const [dropInOpen, setDropInOpen] = useState(false);
+  const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const [pendingLock, setPendingLock] = useState<{
     title: string;
     onUnlock: () => void;
   } | null>(null);
-  const modalStateRef = useRef({ dropInOpen: false, hasPendingLock: false, hasEndSans: false });
+  const modalStateRef = useRef({
+    dropInOpen: false,
+    hasPendingLock: false,
+    hasEndSans: false,
+    closeConfirmOpen: false,
+  });
   modalStateRef.current = {
     dropInOpen,
     hasPendingLock: Boolean(pendingLock),
     hasEndSans: Boolean(endSansModal),
+    closeConfirmOpen,
   };
 
   const showToast = (msg: string) => {
@@ -131,6 +142,11 @@ export default function App() {
       api.listDevices().then(setDevices);
     });
 
+    const unlistenClose = getCurrentWindow().onCloseRequested((event) => {
+      event.preventDefault();
+      setCloseConfirmOpen(true);
+    });
+
     // Global keyboard shortcuts + hidden Dev Mode (Ctrl + X + Z held + type 8787)
     const onKeyDown = (e: KeyboardEvent) => {
       const code = e.code.toLowerCase();
@@ -158,6 +174,11 @@ export default function App() {
       }
 
       if (e.key === "Escape") {
+        if (modalStateRef.current.closeConfirmOpen) {
+          e.preventDefault();
+          setCloseConfirmOpen(false);
+          return;
+        }
         if (modalStateRef.current.hasPendingLock) {
           e.preventDefault();
           setPendingLock(null);
@@ -222,6 +243,7 @@ export default function App() {
       window.removeEventListener("blur", onBlur);
       unlistenScan.then((f) => f());
       unlistenStatus.then((f) => f());
+      unlistenClose.then((f) => f());
     };
   }, []);
 
@@ -373,8 +395,53 @@ export default function App() {
     { id: "settings", label: "تنظیمات", icon: Settings },
   ];
 
+  const appWin = getCurrentWindow();
+
   return (
-    <div className="min-h-screen flex bg-[#060d18] text-slate-100">
+    <div className="h-screen flex flex-col bg-[#060d18] text-slate-100 border border-[#1d3559] overflow-hidden select-none">
+      <div
+        data-tauri-drag-region
+        className="h-9 bg-[#050b15] border-b border-[#162742] flex items-center justify-between px-3 shrink-0"
+      >
+        <div data-tauri-drag-region className="flex items-center gap-2 pointer-events-none">
+          <div className="w-5 h-5 rounded-md bg-sky-500 flex items-center justify-center">
+            <Dumbbell className="w-3 h-3 text-white" />
+          </div>
+          <span className="text-xs font-extrabold text-slate-200 tracking-wide">
+            {settings?.gym?.gym_name ?? "XRO-GYM"}
+          </span>
+          <span className="text-[11px] text-slate-500">• مدیریت باشگاه</span>
+        </div>
+
+        <div className="flex items-center gap-1" dir="ltr">
+          <button
+            type="button"
+            onClick={() => appWin.minimize()}
+            title="کوچک کردن"
+            className="w-8 h-7 rounded-lg hover:bg-[#132440] text-slate-400 hover:text-white flex items-center justify-center transition"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => appWin.toggleMaximize()}
+            title="بزرگ‌نمایی / بازگردانی"
+            className="w-8 h-7 rounded-lg hover:bg-[#132440] text-slate-400 hover:text-white flex items-center justify-center transition"
+          >
+            <Square className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setCloseConfirmOpen(true)}
+            title="بستن برنامه"
+            className="w-8 h-7 rounded-lg hover:bg-rose-600 text-slate-400 hover:text-white flex items-center justify-center transition"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 flex min-h-0 select-text">
       <aside className="w-56 bg-[#081222] border-l border-[#162742] flex flex-col shrink-0">
         <div className="px-5 py-5 border-b border-[#162742] flex items-center gap-3">
           <div className="w-9 h-9 rounded-xl bg-sky-500 flex items-center justify-center shadow-lg shadow-sky-500/20">
@@ -654,6 +721,35 @@ export default function App() {
           onCancel={() => setPendingLock(null)}
         />
       )}
+
+      {closeConfirmOpen && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-[#0c1728] border border-rose-500/40 shadow-2xl p-6 space-y-4 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <h3 className="font-extrabold text-base text-white">خروج از برنامه XRO-GYM</h3>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              آیا از بستن برنامه مطمئن هستید؟ در صورت بستن برنامه، ارتباط با سنسورها قطع می‌شود و بکاپ خودکار ذخیره خواهد شد.
+            </p>
+            <div className="flex gap-2 pt-2">
+              <button
+                onClick={() => appWin.destroy()}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm transition"
+              >
+                بله، بستن برنامه
+              </button>
+              <button
+                onClick={() => setCloseConfirmOpen(false)}
+                className="flex-1 py-2.5 rounded-xl bg-[#152642] hover:bg-[#1c3254] text-slate-200 font-bold text-sm transition"
+              >
+                انصراف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      </div>
     </div>
   );
 }
