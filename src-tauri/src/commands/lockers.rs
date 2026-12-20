@@ -113,7 +113,7 @@ pub async fn open_locker(
     };
 
     let pkt = build_request_commod_packet(dev_id as u16, number as u16, 100_000_000, 0);
-    hub.send_to_ip(&dev_ip, pkt).await?;
+    hub.send_locker_command(&dev_ip, pkt).await?;
     Ok(format!("فرمان باز کردن کمد {number} ارسال شد"))
 }
 
@@ -162,9 +162,9 @@ pub async fn bulk_open_lockers(
     };
     for (i, num) in numbers.iter().enumerate() {
         let pkt = build_request_commod_packet(dev_id as u16, *num as u16, 100_000_000, 0);
-        let _ = hub.send_to_ip(&dev_ip, pkt).await;
+        let _ = hub.send_locker_command(&dev_ip, pkt).await;
         if i + 1 < numbers.len() {
-            tokio::time::sleep(Duration::from_millis(550)).await;
+            tokio::time::sleep(Duration::from_millis(150)).await;
         }
     }
     Ok(format!("فرمان باز کردن {} کمد ارسال شد", numbers.len()))

@@ -69,13 +69,14 @@ pub fn run() {
                 .and_then(|v| v["tcp_port"].as_u64())
                 .unwrap_or(12345) as u16;
 
+            let sensor_log_path = data_dir.join("sensor_debug.log");
             app.manage(DbState {
                 conn: Mutex::new(conn),
                 db_path,
                 session_date: commands::today_str(),
             });
 
-            let hub = SensorHub::new();
+            let hub = SensorHub::with_log_path(Some(sensor_log_path));
             app.manage(hub.clone());
             start_sensor_server(app.handle().clone(), hub, tcp_port);
             Ok(())

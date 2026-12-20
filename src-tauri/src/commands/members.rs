@@ -941,13 +941,19 @@ pub fn delete_subscription(state: State<'_, DbState>, subscription_id: i64) -> R
 }
 
 #[tauri::command]
-pub fn delete_transaction(state: State<'_, DbState>, tx_id: i64) -> Result<(), String> {
+pub fn delete_transaction(
+    state: State<'_, DbState>,
+    tx_id: i64,
+    dev_mode: Option<bool>,
+) -> Result<(), String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     let desc: String = conn
         .query_row("SELECT member_name || ' - ' || CAST(paid_total AS TEXT) FROM transactions WHERE id = ?1", params![tx_id], |r| r.get(0))
         .unwrap_or_default();
     conn.execute("DELETE FROM transactions WHERE id = ?1", params![tx_id])
         .map_err(|e| e.to_string())?;
-    add_audit_log(&conn, "delete_tx", None, "", &format!("حذف تراکنش ({desc})"), "اپراتور");
+    if !dev_mode.unwrap_or(false) {
+        add_audit_log(&conn, "delete_tx", None, "", &format!("حذف تراکنش ({desc})"), "اپراتور");
+    }
     Ok(())
 }

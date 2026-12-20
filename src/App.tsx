@@ -553,7 +553,13 @@ export default function App() {
                   refreshTick={refreshTick}
                 />
               )}
-              {page === "notebook" && <NotebookPage sansList={sansList} />}
+              {page === "notebook" && (
+                <NotebookPage
+                  sansList={sansList}
+                  devMode={devMode}
+                  onToast={showToast}
+                />
+              )}
               {page === "mali" && (
                 <MaliPage
                   onOpenMember={(id) => setProfileModal({ open: true, memberId: id })}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookOpen } from "lucide-react";
+import { BookOpen, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { formatToman, offsetIsoDate, toJalaliDate, txTypeLabel } from "../lib/format";
 import type { NotebookResponse, Sans, Transaction } from "../types";
@@ -8,9 +8,11 @@ import { JalaliDatePicker } from "../components/ui/JalaliDatePicker";
 
 interface Props {
   sansList: Sans[];
+  devMode: boolean;
+  onToast: (msg: string) => void;
 }
 
-export function NotebookPage({ sansList }: Props) {
+export function NotebookPage({ sansList, devMode, onToast }: Props) {
   const [date, setDate] = useState(offsetIsoDate(0));
   const [fullDetail, setFullDetail] = useState(false);
   const [onlyDebtors, setOnlyDebtors] = useState(false);
@@ -19,10 +21,27 @@ export function NotebookPage({ sansList }: Props) {
   const [payMethodFilter, setPayMethodFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [data, setData] = useState<NotebookResponse | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  const load = () => {
+    api.getNotebook(date).then(setData);
+  };
 
   useEffect(() => {
-    api.getNotebook(date).then(setData);
+    setConfirmDeleteId(null);
+    load();
   }, [date]);
+
+  const handleDeleteTx = async (txId: number) => {
+    try {
+      await api.deleteTransaction(txId, devMode);
+      setConfirmDeleteId(null);
+      onToast("تراکنش از دفتر حذف شد");
+      load();
+    } catch (err) {
+      onToast(String(err));
+    }
+  };
 
   const filteredTx = (data?.transactions ?? []).filter((t) => {
     if (onlyDebtors && t.debt_created <= 0 && t.tx_type !== "debt_settlement") return false;
@@ -206,7 +225,38 @@ export function NotebookPage({ sansList }: Props) {
                       <span className="text-sky-400 font-bold ml-2">{idx + 1}.</span>
                       {buildLine(t)}
                     </p>
-                    <span className="text-xs text-slate-400 font-mono shrink-0">{t.tx_time}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs text-slate-400 font-mono">{t.tx_time}</span>
+                      {devMode && (
+                        confirmDeleteId === t.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTx(t.id)}
+                              className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition"
+                            >
+                              حذف قطعی
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 rounded-lg bg-[#152642] hover:bg-[#1c3254] text-slate-300 text-[11px] font-bold transition"
+                            >
+                              لغو
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(t.id)}
+                            title="حذف تراکنش (حالت Dev)"
+                            className="p-1.5 rounded-lg text-rose-400/80 hover:text-rose-200 hover:bg-rose-500/20 border border-transparent hover:border-rose-500/40 transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )
+                      )}
+                    </div>
                   </div>
                 ))
               )}

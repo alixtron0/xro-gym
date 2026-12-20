@@ -488,7 +488,14 @@ pub async fn handle_scan(
     })()?;
 
     for (ip, pkt) in packets_to_send {
-        let _ = hub.send_to_ip(&ip, pkt).await;
+        let is_locker_reply = pkt.len() >= 6
+            && ((pkt[4] == 0x05 && pkt[5] == 0x04)
+                || (pkt[4] == 0x07 && pkt[5] == 0x05 && pkt.get(8) == Some(&11)));
+        if is_locker_reply {
+            let _ = hub.send_locker_command(&ip, pkt).await;
+        } else {
+            let _ = hub.send_to_ip(&ip, pkt).await;
+        }
     }
 
     Ok(outcome)
@@ -717,7 +724,10 @@ pub async fn create_drop_in(
 
     if let (Some(ln), Some((lid, lip))) = (locker_num, locker_dev) {
         let _ = hub
-            .send_to_ip(&lip, build_request_commod_packet(lid as u16, ln as u16, 100_000_000, 0))
+            .send_locker_command(
+                &lip,
+                build_request_commod_packet(lid as u16, ln as u16, 100_000_000, 0),
+            )
             .await;
     }
 
@@ -838,7 +848,7 @@ pub async fn manual_checkin(
     };
 
     if let Some((ip, pkt)) = locker_pkt {
-        let _ = hub.send_to_ip(&ip, pkt).await;
+        let _ = hub.send_locker_command(&ip, pkt).await;
     }
     Ok(msg)
 }

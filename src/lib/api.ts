@@ -62,8 +62,8 @@ export const api = {
     invoke<void>("activate_subscription_now", { subscriptionId }),
   deleteSubscription: (subscriptionId: number) =>
     invoke<void>("delete_subscription", { subscriptionId }),
-  deleteTransaction: (txId: number) =>
-    invoke<void>("delete_transaction", { txId }),
+  deleteTransaction: (txId: number, devMode?: boolean) =>
+    invoke<void>("delete_transaction", { txId, devMode }),
 
   settleDebt: (input: {
     subscription_id: number;
