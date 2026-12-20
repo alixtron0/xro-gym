@@ -159,7 +159,7 @@ export function SubscriptionTab({
         </div>
       )}
       {activeSub && (
-        <div className="rounded-2xl border border-sky-500/30 bg-[#0e1f38] p-4 space-y-3">
+        <div data-tour="sub-active-card" className="rounded-2xl border border-sky-500/30 bg-[#0e1f38] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="text-[11px] font-bold text-sky-400 bg-sky-500/20 px-2.5 py-0.5 rounded-full">
@@ -494,7 +494,7 @@ export function SubscriptionTab({
           />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div data-tour="sub-form-plan" className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1.5">سانس</label>
             <Select
@@ -536,6 +536,7 @@ export function SubscriptionTab({
           )}
         </div>
 
+        <div data-tour="sub-form-pay" className="space-y-3">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
           <div>
             <label className="block text-xs text-slate-300 font-semibold mb-1">کارتخوان</label>
@@ -624,6 +625,7 @@ export function SubscriptionTab({
               ثبت نهایی
             </button>
           </div>
+        </div>
         </div>
       </form>
     </div>

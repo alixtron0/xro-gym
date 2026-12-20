@@ -177,7 +177,7 @@ export function LockersPage({ onToast, onChanged, refreshTick }: Props) {
         </div>
       )}
 
-      <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-8 gap-3">
+      <div data-tour="lockers-grid" className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-8 gap-3">
         {lockers.map((l) => {
           const isSel = selectedNums.includes(l.number);
           const style =
@@ -193,6 +193,7 @@ export function LockersPage({ onToast, onChanged, refreshTick }: Props) {
           return (
             <button
               key={l.id}
+              data-tour={l.number === 5 ? "locker-item-5" : undefined}
               onClick={() => (multiMode ? toggleSelect(l.number) : setSelected(l))}
               className={`relative rounded-2xl border p-3 text-right transition flex flex-col justify-between min-h-24 ${style} ${
                 isSel ? "ring-2 ring-sky-500 ring-offset-2" : ""
@@ -250,6 +251,7 @@ export function LockersPage({ onToast, onChanged, refreshTick }: Props) {
             </p>
             <div className="grid grid-cols-2 gap-2 text-sm">
               <button
+                data-tour="locker-modal-open"
                 onClick={() => openLocker(selected.number)}
                 className="py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold flex items-center justify-center gap-1.5"
               >
@@ -286,6 +288,7 @@ export function LockersPage({ onToast, onChanged, refreshTick }: Props) {
                 </button>
               ) : (
                 <button
+                  data-tour="locker-modal-disable"
                   onClick={() => setStatus(selected.number, "disabled", "واگذار نشود")}
                   className="py-2.5 rounded-xl bg-purple-600/25 hover:bg-purple-600/35 text-purple-200 border border-purple-500/45 font-bold"
                 >

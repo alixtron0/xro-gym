@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { isTutorialActive, sandboxApi } from "./tutorialSandbox";
 import type {
   BankCard,
   CheckinRow,
@@ -23,21 +24,25 @@ import type {
 
 export const api = {
   listMembers: (query: MemberQuery) =>
-    invoke<PaginatedMembers>("list_members", { query }),
+    isTutorialActive() ? Promise.resolve(sandboxApi.listMembers(query)) : invoke<PaginatedMembers>("list_members", { query }),
   getMemberDetail: (memberId: number) =>
-    invoke<Member>("get_member_detail", { memberId }),
-  saveMember: (input: MemberInput) => invoke<Member>("save_member", { input }),
-  deleteMember: (memberId: number) => invoke<void>("delete_member", { memberId }),
+    isTutorialActive() ? Promise.resolve(sandboxApi.getMemberDetail(memberId)) : invoke<Member>("get_member_detail", { memberId }),
+  saveMember: (input: MemberInput) =>
+    isTutorialActive() ? Promise.resolve(sandboxApi.saveMember(input)) : invoke<Member>("save_member", { input }),
+  deleteMember: (memberId: number) =>
+    isTutorialActive() ? Promise.resolve() : invoke<void>("delete_member", { memberId }),
   attachCard: (memberId: number, cardNumber: number) =>
-    invoke<Member>("attach_card", { memberId, cardNumber }),
-  detachCard: (memberId: number) => invoke<Member>("detach_card", { memberId }),
+    isTutorialActive() ? Promise.resolve(sandboxApi.getMemberDetail(memberId)) : invoke<Member>("attach_card", { memberId, cardNumber }),
+  detachCard: (memberId: number) =>
+    isTutorialActive() ? Promise.resolve(sandboxApi.getMemberDetail(memberId)) : invoke<Member>("detach_card", { memberId }),
   startFingerEnroll: (memberId: number) =>
-    invoke<string>("start_finger_enroll", { memberId }),
-  cancelFingerEnroll: () => invoke<string>("cancel_finger_enroll"),
+    isTutorialActive() ? Promise.resolve(sandboxApi.enrollFinger(memberId)) : invoke<string>("start_finger_enroll", { memberId }),
+  cancelFingerEnroll: () =>
+    isTutorialActive() ? Promise.resolve("ثبت اثر انگشت آموزشی لغو شد") : invoke<string>("cancel_finger_enroll"),
   listMemberFingerprints: (memberId: number) =>
-    invoke<FingerprintInfo[]>("list_member_fingerprints", { memberId }),
+    isTutorialActive() ? Promise.resolve(sandboxApi.listMemberFingerprints(memberId)) : invoke<FingerprintInfo[]>("list_member_fingerprints", { memberId }),
   deleteMemberFingerprint: (fingerprintId: number) =>
-    invoke<void>("delete_member_fingerprint", { fingerprintId }),
+    isTutorialActive() ? Promise.resolve() : invoke<void>("delete_member_fingerprint", { fingerprintId }),
 
   registerSubscription: (input: {
     member_id: number;
@@ -56,14 +61,17 @@ export const api = {
     note: string;
     operator_name: string;
     dev_mode?: boolean;
-  }) => invoke<Subscription>("register_subscription", { input }),
+  }) =>
+    isTutorialActive()
+      ? Promise.resolve(sandboxApi.registerSubscription(input))
+      : invoke<Subscription>("register_subscription", { input }),
 
   activateSubscriptionNow: (subscriptionId: number) =>
-    invoke<void>("activate_subscription_now", { subscriptionId }),
+    isTutorialActive() ? Promise.resolve() : invoke<void>("activate_subscription_now", { subscriptionId }),
   deleteSubscription: (subscriptionId: number) =>
-    invoke<void>("delete_subscription", { subscriptionId }),
+    isTutorialActive() ? Promise.resolve() : invoke<void>("delete_subscription", { subscriptionId }),
   deleteTransaction: (txId: number, devMode?: boolean) =>
-    invoke<void>("delete_transaction", { txId, devMode }),
+    isTutorialActive() ? Promise.resolve() : invoke<void>("delete_transaction", { txId, devMode }),
 
   settleDebt: (input: {
     subscription_id: number;
@@ -75,7 +83,7 @@ export const api = {
     note: string;
     operator_name: string;
     dev_mode?: boolean;
-  }) => invoke<number>("settle_debt", { input }),
+  }) => (isTutorialActive() ? Promise.resolve(0) : invoke<number>("settle_debt", { input })),
 
   editSubscription: (
     subscriptionId: number,
@@ -84,20 +92,24 @@ export const api = {
     operatorName: string,
     reason: string
   ) =>
-    invoke<void>("edit_subscription", {
-      subscriptionId,
-      addDays,
-      addSessions,
-      operatorName,
-      reason,
-    }),
+    isTutorialActive()
+      ? Promise.resolve()
+      : invoke<void>("edit_subscription", {
+          subscriptionId,
+          addDays,
+          addSessions,
+          operatorName,
+          reason,
+        }),
 
   getMemberSubscriptions: (memberId: number) =>
-    invoke<Subscription[]>("get_member_subscriptions", { memberId }),
+    isTutorialActive()
+      ? Promise.resolve(sandboxApi.getMemberSubscriptions(memberId))
+      : invoke<Subscription[]>("get_member_subscriptions", { memberId }),
   getMemberTransactions: (memberId: number) =>
-    invoke<Transaction[]>("get_member_transactions", { memberId }),
+    isTutorialActive() ? Promise.resolve([]) : invoke<Transaction[]>("get_member_transactions", { memberId }),
   getMemberCheckins: (memberId: number) =>
-    invoke<CheckinRow[]>("get_member_checkins", { memberId }),
+    isTutorialActive() ? Promise.resolve([]) : invoke<CheckinRow[]>("get_member_checkins", { memberId }),
 
   handleScan: (
     cardOrFingerId: number,
@@ -114,11 +126,11 @@ export const api = {
       cmdLow,
     }),
   listTodayCheckins: (date?: string) =>
-    invoke<CheckinRow[]>("list_today_checkins", { date }),
+    isTutorialActive() ? Promise.resolve(sandboxApi.listTodayCheckins()) : invoke<CheckinRow[]>("list_today_checkins", { date }),
   manualCheckin: (memberId: number) =>
-    invoke<string>("manual_checkin", { memberId }),
+    isTutorialActive() ? Promise.resolve("ورود دستی آموزشی ثبت شد") : invoke<string>("manual_checkin", { memberId }),
   manualCheckout: (checkinId: number) =>
-    invoke<void>("manual_checkout", { checkinId }),
+    isTutorialActive() ? Promise.resolve() : invoke<void>("manual_checkout", { checkinId }),
   createDropIn: (input: {
     guest_name: string;
     paid_pos: number;
@@ -130,22 +142,32 @@ export const api = {
     temp_finger_slot: number | null;
     note: string;
     dev_mode?: boolean;
-  }) => invoke<number | null>("create_drop_in", { input }),
-  startDropInFingerEnroll: () => invoke<number>("start_drop_in_finger_enroll"),
+  }) => (isTutorialActive() ? Promise.resolve(7) : invoke<number | null>("create_drop_in", { input })),
+  startDropInFingerEnroll: () =>
+    isTutorialActive() ? Promise.resolve(951) : invoke<number>("start_drop_in_finger_enroll"),
   endSansCheckoutAll: (sansId: number | null) =>
-    invoke<number>("end_sans_checkout_all", { sansId }),
+    isTutorialActive() ? Promise.resolve(0) : invoke<number>("end_sans_checkout_all", { sansId }),
 
-  listLockers: () => invoke<Locker[]>("list_lockers"),
-  updateLockerStatus: (number: number, status: string, note: string) =>
-    invoke<void>("update_locker_status", { number, status, note }),
-  resizeLockers: (total: number) => invoke<void>("resize_lockers", { total }),
-  openLocker: (number: number) => invoke<string>("open_locker", { number }),
+  listLockers: () =>
+    isTutorialActive() ? Promise.resolve(sandboxApi.listLockers()) : invoke<Locker[]>("list_lockers"),
+  updateLockerStatus: (number: number, status: string, note: string) => {
+    if (isTutorialActive()) {
+      sandboxApi.updateLockerStatus(number, status, note);
+      return Promise.resolve();
+    }
+    return invoke<void>("update_locker_status", { number, status, note });
+  },
+  resizeLockers: (total: number) =>
+    isTutorialActive() ? Promise.resolve() : invoke<void>("resize_lockers", { total }),
+  openLocker: (number: number) =>
+    isTutorialActive() ? Promise.resolve(sandboxApi.openLocker(number)) : invoke<string>("open_locker", { number }),
   bulkReleaseLockers: (numbers: number[]) =>
-    invoke<number>("bulk_release_lockers", { numbers }),
+    isTutorialActive() ? Promise.resolve(numbers.length) : invoke<number>("bulk_release_lockers", { numbers }),
   bulkOpenLockers: (numbers: number[]) =>
-    invoke<string>("bulk_open_lockers", { numbers }),
+    isTutorialActive() ? Promise.resolve("کمدهای انتخاب‌شده در حالت آموزش باز شدند") : invoke<string>("bulk_open_lockers", { numbers }),
 
-  getNotebook: (date?: string) => invoke<NotebookResponse>("get_notebook", { date }),
+  getNotebook: (date?: string) =>
+    isTutorialActive() ? Promise.resolve(sandboxApi.getNotebook()) : invoke<NotebookResponse>("get_notebook", { date }),
   getMaliReport: (days = 30) => invoke<MaliReport>("get_mali_report", { days }),
 
   getAllSettings: () => invoke<SettingsMap>("get_all_settings"),

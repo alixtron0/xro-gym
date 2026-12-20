@@ -73,16 +73,18 @@ export function MainDeskPage({
               {filtered.length}
             </div>
           </div>
-          <Select
-            value={selectedSansFilter}
-            onChange={onSelectSansFilter}
-            className="w-48"
-            options={[
-              { value: "all", label: "همه سانس‌ها" },
-              ...sansList.map((s) => ({ value: s.title, label: s.title })),
-              { value: "سانس آزاد", label: "سانس آزاد" },
-            ]}
-          />
+          <div data-tour="desk-sans-filter">
+            <Select
+              value={selectedSansFilter}
+              onChange={onSelectSansFilter}
+              className="w-48"
+              options={[
+                { value: "all", label: "همه سانس‌ها" },
+                ...sansList.map((s) => ({ value: s.title, label: s.title })),
+                { value: "سانس آزاد", label: "سانس آزاد" },
+              ]}
+            />
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -97,14 +99,16 @@ export function MainDeskPage({
           )}
 
           <button
+            data-tour="desk-drop-in"
             onClick={onOpenDropIn}
-            className="px-4 py-2.5 rounded-xl bg-[#0c1728] hover:bg-sky-500/200/15 text-sky-300 border border-sky-500/30 font-bold text-sm flex items-center gap-2 transition"
+            className="px-4 py-2.5 rounded-xl bg-[#0c1728] hover:bg-sky-500/15 text-sky-300 border border-sky-500/30 font-bold text-sm flex items-center gap-2 transition"
           >
             <Ticket className="w-4 h-4 text-sky-600" />
             <span>سانس آزاد</span>
           </button>
 
           <button
+            data-tour="desk-new-member"
             onClick={onOpenNewMember}
             className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm flex items-center gap-2 shadow-xs transition"
           >
@@ -150,14 +154,16 @@ export function MainDeskPage({
               ]}
             />
           </div>
-          <Switch
-            checked={settings.behavior.show_profile_on_scan}
-            onChange={onToggleShowProfile}
-            label="نمایش پروفایل هنگام کارت یا انگشت"
-          />
+          <div data-tour="desk-show-profile">
+            <Switch
+              checked={settings.behavior.show_profile_on_scan}
+              onChange={onToggleShowProfile}
+              label="نمایش پروفایل هنگام کارت یا انگشت"
+            />
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div data-tour="desk-table" className="overflow-x-auto">
           <table className="w-full text-sm text-right">
             <thead className="bg-[#0a1424] text-slate-400 text-xs">
               <tr>

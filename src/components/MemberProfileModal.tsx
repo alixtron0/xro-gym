@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { isTutorialActive } from "../lib/tutorialSandbox";
 import { formatToman, toJalaliDate, txTypeLabel } from "../lib/format";
 import type {
   BankCard,
@@ -34,6 +35,7 @@ interface Props {
   memberId: number | null;
   prefillCardNumber?: number | null;
   alertReason?: string | null;
+  initialTab?: "info" | "subs" | "checkins" | "tx";
   devMode?: boolean;
   activeCheckinId?: number | null;
   sansList: Sans[];
@@ -51,6 +53,7 @@ export function MemberProfileModal({
   memberId,
   prefillCardNumber,
   alertReason,
+  initialTab = "info",
   devMode = false,
   activeCheckinId,
   sansList,
@@ -63,7 +66,7 @@ export function MemberProfileModal({
   onSaved,
   onToast,
 }: Props) {
-  const [tab, setTab] = useState<"info" | "subs" | "checkins" | "tx">("info");
+  const [tab, setTab] = useState<"info" | "subs" | "checkins" | "tx">(initialTab);
   const [member, setMember] = useState<Member | null>(null);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -204,6 +207,13 @@ export function MemberProfileModal({
   const enrollFinger = async () => {
     if (!member) return;
     try {
+      if (isTutorialActive()) {
+        const msg = await api.startFingerEnroll(member.id);
+        await loadMember(member.id);
+        onSaved();
+        onToast(msg);
+        return;
+      }
       setWaitingForFinger(true);
       onToast(await api.startFingerEnroll(member.id));
     } catch (err) {
@@ -336,6 +346,7 @@ export function MemberProfileModal({
           ].map((t) => (
             <button
               key={t.id}
+              data-tour={t.id === "subs" ? "profile-tab-subs" : undefined}
               disabled={t.disabled}
               onClick={() => setTab(t.id as typeof tab)}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-t-xl font-semibold text-xs transition ${
@@ -369,7 +380,7 @@ export function MemberProfileModal({
               }}
               className="space-y-5"
             >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div data-tour="profile-name" className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                     نام <span className="text-rose-500">*</span>
@@ -522,7 +533,7 @@ export function MemberProfileModal({
               )}
 
               {member && (
-                <div className="rounded-xl border border-[#1a2e4d] bg-[#0a1424] p-3.5 space-y-2.5">
+                <div data-tour="profile-finger-box" className="rounded-xl border border-[#1a2e4d] bg-[#0a1424] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
                       <Fingerprint className="w-4 h-4 text-sky-400" />
@@ -604,6 +615,7 @@ export function MemberProfileModal({
                   )}
                 </div>
                 <button
+                  data-tour="profile-save-btn"
                   type="submit"
                   disabled={saving}
                   className="px-6 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm transition"

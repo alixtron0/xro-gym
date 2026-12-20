@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./lib/api";
+import { isTutorialActive, setTutorialSandbox } from "./lib/tutorialSandbox";
 import { offsetIsoDate, toJalaliDate } from "./lib/format";
 import type { BankCard, CheckinRow, DeviceConfig, Plan, Sans, SettingsMap } from "./types";
 import { MainDeskPage } from "./pages/MainDeskPage";
@@ -62,6 +63,7 @@ export default function App() {
     memberId: number | null;
     prefillCard?: number | null;
     alertReason?: string | null;
+    initialTab?: "info" | "subs" | "checkins" | "tx";
   }>({ open: false, memberId: null });
   const profileModalRef = useRef(profileModal);
   profileModalRef.current = profileModal;
@@ -131,7 +133,7 @@ export default function App() {
       raw_cmd_low?: number;
       source_ip?: string;
     }>("sensor-scan", async (ev) => {
-      if (capturingCardRef.current) return;
+      if (capturingCardRef.current || isTutorialActive()) return;
       await processScan(
         ev.payload.card_or_finger_id,
         ev.payload.auth_type,
@@ -387,10 +389,33 @@ export default function App() {
     }
   };
 
+  const startTutorial = async () => {
+    setTutorialSandbox(true);
+    setProfileModal({ open: false, memberId: null });
+    setDropInOpen(false);
+    setPendingLock(null);
+    setPage("desk");
+    setTutorialOpen(true);
+    await loadAll();
+    showToast("حالت آموزش تعاملی فعال شد — هیچ تغییری در اطلاعات واقعی ثبت نمی‌شود");
+  };
+
+  const stopTutorial = async () => {
+    setTutorialSandbox(false);
+    setTutorialOpen(false);
+    setProfileModal({ open: false, memberId: null });
+    setDropInOpen(false);
+    setPage("desk");
+    await loadAll();
+    showToast("از حالت آموزش خارج شدید — برنامه به حالت عادی برگشت");
+  };
+
   const toggleShowProfile = async (val: boolean) => {
     if (!settings) return;
     const next = { ...settings.behavior, show_profile_on_scan: val };
-    await api.saveSetting("behavior", next);
+    if (!isTutorialActive()) {
+      await api.saveSetting("behavior", next);
+    }
     setSettings({ ...settings, behavior: next });
   };
 
@@ -409,7 +434,7 @@ export default function App() {
     <div className="h-screen flex flex-col bg-[#060d18] text-slate-100 border border-[#1d3559] overflow-hidden select-none">
       <div
         data-tauri-drag-region
-        className="h-9 bg-[#050b15] border-b border-[#162742] flex items-center justify-between px-3 shrink-0"
+        className="h-9 bg-[#050b15] border-b border-[#162742] flex items-center justify-between px-3 shrink-0 relative z-[99]"
       >
         <div data-tauri-drag-region className="flex items-center gap-2 pointer-events-none">
           <div className="w-5 h-5 rounded-md bg-sky-500 flex items-center justify-center">
@@ -424,15 +449,15 @@ export default function App() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setTutorialOpen((o) => !o)}
+            onClick={() => (tutorialOpen ? stopTutorial() : startTutorial())}
             className={`px-3 py-1 rounded-lg text-xs font-extrabold flex items-center gap-1.5 border transition ${
               tutorialOpen
-                ? "bg-sky-500 text-white border-sky-400 shadow shadow-sky-500/30"
+                ? "bg-rose-600 hover:bg-rose-700 text-white border-rose-400 shadow shadow-rose-500/30"
                 : "bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border-sky-500/35"
             }`}
           >
             <GraduationCap className="w-3.5 h-3.5" />
-            <span>آموزش کامل</span>
+            <span>{tutorialOpen ? "خروج از آموزش" : "آموزش کامل"}</span>
           </button>
 
           <div className="flex items-center gap-1" dir="ltr">
@@ -692,10 +717,11 @@ export default function App() {
 
       {profileModal.open && settings && (
         <MemberProfileModal
-          key={`${profileModal.memberId ?? "new"}-${profileModal.prefillCard ?? ""}`}
+          key={`${profileModal.memberId ?? "new"}-${profileModal.prefillCard ?? ""}-${profileModal.initialTab ?? "info"}`}
           memberId={profileModal.memberId}
           prefillCardNumber={profileModal.prefillCard}
           alertReason={profileModal.alertReason}
+          initialTab={profileModal.initialTab}
           devMode={devMode}
           activeCheckinId={
             profileModal.memberId
@@ -759,7 +785,35 @@ export default function App() {
       {tutorialOpen && (
         <TutorialOverlay
           onNavigate={(p) => setPage(p)}
-          onClose={() => setTutorialOpen(false)}
+          onScenario={(sc) => {
+            if (sc === "close_modals") {
+              setProfileModal({ open: false, memberId: null });
+              setDropInOpen(false);
+            } else if (sc === "open_raw_card") {
+              setProfileModal({
+                open: true,
+                memberId: null,
+                prefillCard: 55123,
+                initialTab: "info",
+                alertReason: "کارت خام است — آماده ثبت‌نام عضو جدید (حالت آموزش)",
+              });
+            } else if (sc === "open_renewal_ali") {
+              setProfileModal({
+                open: true,
+                memberId: 9001,
+                initialTab: "subs",
+                alertReason: "تعداد جلسات اشتراک تمام شده است (حالت آموزش)",
+              });
+            } else if (sc === "open_finger_ali") {
+              setProfileModal({
+                open: true,
+                memberId: 9001,
+                initialTab: "info",
+                alertReason: null,
+              });
+            }
+          }}
+          onClose={stopTutorial}
         />
       )}
 

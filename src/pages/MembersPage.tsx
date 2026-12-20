@@ -92,7 +92,7 @@ export function MembersPage({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-64">
+        <div data-tour="members-search" className="relative flex-1 min-w-64">
           <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-3" />
           <input
             value={search}
@@ -121,7 +121,7 @@ export function MembersPage({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-[#0c1728] border border-[#1a2e4d] rounded-2xl p-3">
+      <div data-tour="members-filters" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-[#0c1728] border border-[#1a2e4d] rounded-2xl p-3">
         <Select
           value={gender}
           onChange={setGender}
