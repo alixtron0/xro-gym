@@ -1,7 +1,8 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Ban, Check, CheckCircle2, KeyRound, Unlock, Wrench } from "lucide-react";
 import { api } from "../lib/api";
 import type { Locker } from "../types";
+import { NumberInput } from "../components/ui/NumberInput";
 
 interface Props {
   onToast: (msg: string) => void;
@@ -113,17 +114,18 @@ export function LockersPage({ onToast, onChanged, refreshTick }: Props) {
 
           <div className="flex items-center gap-1.5 border-r border-[#1a2e4d] pr-2.5">
             <span className="text-slate-400">تعداد کل:</span>
-            <input
-              type="number"
+            <NumberInput
+              className="w-28"
+              value={newTotal}
+              onChange={setNewTotal}
               min={1}
               max={500}
-              value={newTotal}
-              onChange={(e) => setNewTotal(Number(e.target.value) || 1)}
-              className="w-16 rounded-xl border border-[#1a2e4d] px-2 py-1.5 text-center"
+              formatThousands={false}
+              showSteppers
             />
             <button
               onClick={resize}
-              className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold"
+              className="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold"
             >
               اعمال
             </button>

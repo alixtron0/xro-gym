@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { formatToman, toJalaliDate } from "../lib/format";
 import type { BankCard, Member, Plan, Sans, SettingsMap, Subscription } from "../types";
 import { Checkbox, Select } from "./ui/Controls";
+import { NumberInput } from "./ui/NumberInput";
 
 interface Props {
   member: Member;
@@ -69,6 +70,9 @@ export function SubscriptionTab({
 
   const activeSub = subs.find((s) => s.status === "active" && s.sub_type !== "program_only");
   const reservedSubs = subs.filter((s) => s.status === "reserved");
+  const otherDebtorSubs = subs.filter(
+    (s) => s.debt_amount > 0 && s.id !== activeSub?.id
+  );
   const isFirstEver = subs.filter((s) => s.sub_type !== "program_only").length === 0;
   const subType = programOnly ? "program_only" : isFirstEver ? "new" : "renewal";
 
@@ -215,104 +219,221 @@ export function SubscriptionTab({
           </div>
 
           {editSubId === activeSub.id && (
-            <div className="pt-3 border-t border-sky-500/25 flex flex-wrap items-end gap-2">
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">تغییر روز</label>
-                <input
-                  type="number"
+            <div className="pt-3 border-t border-sky-500/25 grid grid-cols-1 md:grid-cols-12 items-end gap-2.5">
+              <div className="md:col-span-3">
+                <label className="block text-xs text-slate-300 font-semibold mb-1">
+                  تغییر روز (مثبت یا منفی)
+                </label>
+                <NumberInput
                   value={addDays}
-                  onChange={(e) => setAddDays(Number(e.target.value) || 0)}
-                  className="w-24 rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-2.5 py-1.5 text-sm"
+                  onChange={setAddDays}
+                  allowNegative
+                  formatThousands={false}
+                  showSteppers
+                  suffix="روز"
                 />
               </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">تغییر جلسه</label>
-                <input
-                  type="number"
+              <div className="md:col-span-3">
+                <label className="block text-xs text-slate-300 font-semibold mb-1">
+                  تغییر جلسه (مثبت یا منفی)
+                </label>
+                <NumberInput
                   value={addSessions}
-                  onChange={(e) => setAddSessions(Number(e.target.value) || 0)}
-                  className="w-24 rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-2.5 py-1.5 text-sm"
+                  onChange={setAddSessions}
+                  allowNegative
+                  formatThousands={false}
+                  showSteppers
+                  suffix="جلسه"
                 />
               </div>
-              <input
-                value={editReason}
-                onChange={(e) => setEditReason(e.target.value)}
-                placeholder="توضیح (اختیاری)"
-                className="flex-1 min-w-40 rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-1.5 text-sm"
-              />
-              <button
-                onClick={submitEdit}
-                className="px-4 py-1.5 rounded-xl bg-sky-600 text-white text-sm font-semibold"
-              >
-                ذخیره
-              </button>
+              <div className="md:col-span-4">
+                <label className="block text-xs text-slate-400 mb-1">توضیح (اختیاری)</label>
+                <input
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  placeholder="دلیل تغییر..."
+                  className="w-full rounded-xl border border-[#1a2e4d] bg-[#0a1424] px-3 py-2 text-sm outline-none focus:border-sky-500"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <button
+                  onClick={submitEdit}
+                  className="w-full py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold transition"
+                >
+                  ذخیره
+                </button>
+              </div>
             </div>
           )}
         </div>
       )}
 
       {reservedSubs.length > 0 && (
-        <div className="space-y-2">
-          <div className="text-xs font-bold text-slate-400">اشتراک‌های رزرو</div>
+        <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-extrabold text-amber-300">
+              اشتراک‌های رزرو ({reservedSubs.length}) — پس از پایان اشتراک فعلی خودکار فعال می‌شوند
+            </span>
+          </div>
           {reservedSubs.map((r) => (
             <div
               key={r.id}
-              className="rounded-xl border border-amber-500/30 bg-amber-500/150/15 p-3 flex flex-wrap items-center justify-between gap-2 text-sm"
+              className="rounded-xl border border-amber-500/25 bg-[#0c1728]/90 p-3.5 flex flex-wrap items-center justify-between gap-3 text-sm"
             >
-              <div>
-                <span className="font-bold text-slate-100">{r.plan_title}</span>
-                <span className="text-xs text-slate-300 mr-2">
-                  ({r.sans_title} • {r.total_sessions} جلسه)
-                </span>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-extrabold text-slate-100">{r.plan_title}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-bold">
+                    رزرو
+                  </span>
+                </div>
+                <div className="text-xs text-slate-300 flex flex-wrap gap-3">
+                  <span>سانس: {r.sans_title}</span>
+                  <span>تعداد جلسه: {r.total_sessions}</span>
+                  <span>ثبت: {toJalaliDate(r.start_date)}</span>
+                  {r.debt_amount > 0 && (
+                    <span className="text-rose-400 font-bold">
+                      بدهی: {formatToman(r.debt_amount)}
+                    </span>
+                  )}
+                </div>
               </div>
-              <button
-                onClick={async () => {
-                  await api.activateSubscriptionNow(r.id);
-                  onToast("اشتراک رزرو همین الان فعال شد");
-                  await loadSubs();
-                  onRefresh();
-                }}
-                className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1"
-              >
-                <Play className="w-3.5 h-3.5" />
-                فعال‌سازی همین الان
-              </button>
+              <div className="flex items-center gap-2">
+                {r.debt_amount > 0 && (
+                  <button
+                    onClick={() => {
+                      setSettleSub(r);
+                      setSPos(r.debt_amount);
+                      setSCash(0);
+                      setSC2c(0);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                  >
+                    تسویه بدهی
+                  </button>
+                )}
+                <button
+                  onClick={async () => {
+                    await api.activateSubscriptionNow(r.id);
+                    onToast("اشتراک رزرو همین الان فعال شد");
+                    await loadSubs();
+                    onRefresh();
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  فعال‌سازی همین الان
+                </button>
+                <button
+                  onClick={async () => {
+                    if (!confirm("این اشتراک رزرو حذف شود؟")) return;
+                    await api.deleteSubscription(r.id);
+                    onToast("اشتراک رزرو حذف شد");
+                    await loadSubs();
+                    onRefresh();
+                  }}
+                  className="p-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400"
+                  title="حذف رزرو"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           ))}
         </div>
       )}
 
+      {otherDebtorSubs.filter((d) => d.status !== "reserved").length > 0 && (
+        <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 p-3.5 space-y-2">
+          <div className="text-xs font-extrabold text-rose-300">بدهی‌های قبلی تسویه‌نشده</div>
+          {otherDebtorSubs
+            .filter((d) => d.status !== "reserved")
+            .map((d) => (
+              <div
+                key={d.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0c1728]/90 border border-rose-500/25 px-3.5 py-2.5 text-xs"
+              >
+                <span className="text-slate-200">
+                  <strong>{d.plan_title}</strong> ({toJalaliDate(d.start_date)}) — بدهی:{" "}
+                  <strong className="text-rose-400">{formatToman(d.debt_amount)}</strong>
+                </span>
+                <button
+                  onClick={() => {
+                    setSettleSub(d);
+                    setSPos(d.debt_amount);
+                    setSCash(0);
+                    setSC2c(0);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                >
+                  تسویه این بدهی
+                </button>
+              </div>
+            ))}
+        </div>
+      )}
+
       {settleSub && (
-        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/150/15 p-4 space-y-3">
-          <div className="font-bold text-emerald-200 text-sm flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4" />
-            <span>
-              تسویه بدهی {formatToman(settleSub.debt_amount)} (تاریخ {toJalaliDate(settleSub.start_date)})
-            </span>
+        <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-extrabold text-emerald-200 text-sm flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <span>
+                تسویه بدهی {formatToman(settleSub.debt_amount)} — {settleSub.plan_title} ({toJalaliDate(settleSub.start_date)})
+              </span>
+            </div>
+            <div className="flex gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setSPos(settleSub.debt_amount);
+                  setSCash(0);
+                  setSC2c(0);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 font-bold"
+              >
+                همه کارتخوان
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSPos(0);
+                  setSCash(settleSub.debt_amount);
+                  setSC2c(0);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 font-bold"
+              >
+                همه نقدی
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSPos(0);
+                  setSCash(0);
+                  setSC2c(settleSub.debt_amount);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 font-bold"
+              >
+                همه کارت‌به‌کارت
+              </button>
+            </div>
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            <input
-              type="number"
-              value={sPos}
-              onChange={(e) => setSPos(Number(e.target.value) || 0)}
-              placeholder="کارتخوان"
-              className="rounded-xl border border-emerald-500/30 bg-[#0c1728] px-3 py-2 text-sm"
-            />
-            <input
-              type="number"
-              value={sCash}
-              onChange={(e) => setSCash(Number(e.target.value) || 0)}
-              placeholder="نقدی"
-              className="rounded-xl border border-emerald-500/30 bg-[#0c1728] px-3 py-2 text-sm"
-            />
-            <input
-              type="number"
-              value={sC2c}
-              onChange={(e) => setSC2c(Number(e.target.value) || 0)}
-              placeholder="کارت‌به‌کارت"
-              className="rounded-xl border border-emerald-500/30 bg-[#0c1728] px-3 py-2 text-sm"
-            />
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            <div>
+              <label className="block text-xs text-slate-300 font-semibold mb-1">کارتخوان</label>
+              <NumberInput value={sPos} onChange={setSPos} suffix="ت" />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 font-semibold mb-1">نقدی</label>
+              <NumberInput value={sCash} onChange={setSCash} suffix="ت" />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 font-semibold mb-1">کارت‌به‌کارت</label>
+              <NumberInput value={sC2c} onChange={setSC2c} suffix="ت" />
+            </div>
           </div>
+
           {sC2c > 0 && bankCards.length > 0 && (
             <Select
               value={sC2cAccount}
@@ -320,19 +441,33 @@ export function SubscriptionTab({
               options={bankCards.map((c) => ({ value: c.name, label: `کارت‌به‌کارت به: ${c.name}` }))}
             />
           )}
-          <div className="flex gap-2">
-            <button
-              onClick={submitSettle}
-              className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
-            >
-              ثبت تسویه
-            </button>
-            <button
-              onClick={() => setSettleSub(null)}
-              className="px-3 py-2 rounded-xl bg-[#0c1728] border border-[#1a2e4d] text-xs"
-            >
-              انصراف
-            </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+            <div className="flex gap-4">
+              <span className="text-emerald-300 font-bold">
+                مبلغ تسویه: {formatToman(sPos + sCash + sC2c)}
+              </span>
+              <span className="text-slate-300">
+                مانده بدهی پس از تسویه:{" "}
+                <strong className="text-amber-300">
+                  {formatToman(Math.max(0, settleSub.debt_amount - (sPos + sCash + sC2c)))}
+                </strong>
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={submitSettle}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+              >
+                ثبت نهایی تسویه
+              </button>
+              <button
+                onClick={() => setSettleSub(null)}
+                className="px-3.5 py-2 rounded-xl bg-[#0c1728] border border-[#1a2e4d] text-slate-300 text-xs font-semibold"
+              >
+                انصراف
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -403,40 +538,20 @@ export function SubscriptionTab({
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">کارتخوان</label>
-            <input
-              type="number"
-              value={paidPos}
-              onChange={(e) => setPaidPos(Number(e.target.value) || 0)}
-              className="w-full rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm"
-            />
+            <label className="block text-xs text-slate-300 font-semibold mb-1">کارتخوان</label>
+            <NumberInput value={paidPos} onChange={setPaidPos} suffix="ت" />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">نقدی</label>
-            <input
-              type="number"
-              value={paidCash}
-              onChange={(e) => setPaidCash(Number(e.target.value) || 0)}
-              className="w-full rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm"
-            />
+            <label className="block text-xs text-slate-300 font-semibold mb-1">نقدی</label>
+            <NumberInput value={paidCash} onChange={setPaidCash} suffix="ت" />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">کارت‌به‌کارت</label>
-            <input
-              type="number"
-              value={paidC2c}
-              onChange={(e) => setPaidC2c(Number(e.target.value) || 0)}
-              className="w-full rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm"
-            />
+            <label className="block text-xs text-slate-300 font-semibold mb-1">کارت‌به‌کارت</label>
+            <NumberInput value={paidC2c} onChange={setPaidC2c} suffix="ت" />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">تخفیف</label>
-            <input
-              type="number"
-              value={discount}
-              onChange={(e) => setDiscount(Number(e.target.value) || 0)}
-              className="w-full rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm"
-            />
+            <label className="block text-xs text-slate-300 font-semibold mb-1">تخفیف</label>
+            <NumberInput value={discount} onChange={setDiscount} suffix="ت" />
           </div>
         </div>
 

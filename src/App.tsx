@@ -8,6 +8,7 @@ import {
   BookOpen,
   Clock,
   Dumbbell,
+  GraduationCap,
   KeyRound,
   Minus,
   Settings,
@@ -31,6 +32,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { MemberProfileModal } from "./components/MemberProfileModal";
 import { DropInModal } from "./components/DropInModal";
 import { PasswordModal } from "./components/PasswordModal";
+import { TutorialOverlay } from "./components/TutorialOverlay";
 
 type PageId = "desk" | "members" | "lockers" | "notebook" | "mali" | "settings";
 
@@ -73,6 +75,7 @@ export default function App() {
   const devSeqRef = useRef("");
   const [dropInOpen, setDropInOpen] = useState(false);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const [pendingLock, setPendingLock] = useState<{
     title: string;
     onUnlock: () => void;
@@ -233,11 +236,16 @@ export default function App() {
       heldKeysRef.current.clear();
       devSeqRef.current = "";
     };
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
 
     return () => {
+      window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
@@ -413,7 +421,21 @@ export default function App() {
           <span className="text-[11px] text-slate-500">• مدیریت باشگاه</span>
         </div>
 
-        <div className="flex items-center gap-1" dir="ltr">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setTutorialOpen((o) => !o)}
+            className={`px-3 py-1 rounded-lg text-xs font-extrabold flex items-center gap-1.5 border transition ${
+              tutorialOpen
+                ? "bg-sky-500 text-white border-sky-400 shadow shadow-sky-500/30"
+                : "bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border-sky-500/35"
+            }`}
+          >
+            <GraduationCap className="w-3.5 h-3.5" />
+            <span>آموزش کامل</span>
+          </button>
+
+          <div className="flex items-center gap-1" dir="ltr">
           <button
             type="button"
             onClick={() => appWin.minimize()}
@@ -438,6 +460,7 @@ export default function App() {
           >
             <X className="w-3.5 h-3.5" />
           </button>
+          </div>
         </div>
       </div>
 
@@ -628,6 +651,11 @@ export default function App() {
           {minimizedProfiles.map((mp) => (
             <div
               key={mp.key}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setMinimizedProfiles((prev) => prev.filter((x) => x.key !== mp.key));
+              }}
+              title="کلیک چپ: باز کردن • کلیک راست: بستن"
               className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold shrink-0 ${
                 mp.alertReason
                   ? "bg-rose-500/15 border-rose-500/40 text-rose-200"
@@ -725,6 +753,13 @@ export default function App() {
             cb();
           }}
           onCancel={() => setPendingLock(null)}
+        />
+      )}
+
+      {tutorialOpen && (
+        <TutorialOverlay
+          onNavigate={(p) => setPage(p)}
+          onClose={() => setTutorialOpen(false)}
         />
       )}
 

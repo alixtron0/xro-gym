@@ -39,6 +39,7 @@ import type {
   SettingsMap,
 } from "../types";
 import { Checkbox, Select, Switch } from "../components/ui/Controls";
+import { NumberInput } from "../components/ui/NumberInput";
 import { TimePicker } from "../components/ui/TimePicker";
 
 interface Props {
@@ -601,29 +602,26 @@ export function SettingsPage({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-[#0a1424] p-4 rounded-2xl border border-[#192c4a]">
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1">قیمت سانس آزاد</label>
-                <input
-                  type="number"
+                <NumberInput
                   value={prices.drop_in_price}
-                  onChange={(e) => setPrices({ ...prices, drop_in_price: Number(e.target.value) || 0 })}
-                  className="w-full rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                  onChange={(v) => setPrices({ ...prices, drop_in_price: v })}
+                  suffix="ت"
                 />
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1">قیمت کارت</label>
-                <input
-                  type="number"
+                <NumberInput
                   value={prices.card_price}
-                  onChange={(e) => setPrices({ ...prices, card_price: Number(e.target.value) || 0 })}
-                  className="w-full rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                  onChange={(v) => setPrices({ ...prices, card_price: v })}
+                  suffix="ت"
                 />
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1">قیمت برنامه</label>
-                <input
-                  type="number"
+                <NumberInput
                   value={prices.program_price}
-                  onChange={(e) => setPrices({ ...prices, program_price: Number(e.target.value) || 0 })}
-                  className="w-full rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                  onChange={(v) => setPrices({ ...prices, program_price: v })}
+                  suffix="ت"
                 />
               </div>
               <button
@@ -725,26 +723,24 @@ export function SettingsPage({
                 onChange={(v) => setNewPlan({ ...newPlan, sans_id: Number(v) })}
                 options={sansList.map((s) => ({ value: String(s.id), label: s.title }))}
               />
-              <input
-                type="number"
+              <NumberInput
                 value={newPlan.session_count}
-                onChange={(e) => setNewPlan({ ...newPlan, session_count: Number(e.target.value) || 1 })}
-                placeholder="جلسه"
-                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                onChange={(v) => setNewPlan({ ...newPlan, session_count: Math.max(1, v) })}
+                min={1}
+                formatThousands={false}
+                suffix="جلسه"
               />
-              <input
-                type="number"
+              <NumberInput
                 value={newPlan.duration_days}
-                onChange={(e) => setNewPlan({ ...newPlan, duration_days: Number(e.target.value) || 1 })}
-                placeholder="روز"
-                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                onChange={(v) => setNewPlan({ ...newPlan, duration_days: Math.max(1, v) })}
+                min={1}
+                formatThousands={false}
+                suffix="روز"
               />
-              <input
-                type="number"
+              <NumberInput
                 value={newPlan.price}
-                onChange={(e) => setNewPlan({ ...newPlan, price: Number(e.target.value) || 0 })}
-                placeholder="قیمت"
-                className="rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                onChange={(v) => setNewPlan({ ...newPlan, price: v })}
+                suffix="ت"
               />
               <div className="md:col-span-5 flex gap-2">
                 <button
@@ -1103,15 +1099,14 @@ export function SettingsPage({
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
                   تعداد نگهداری آخرین بکاپ‌ها
                 </label>
-                <input
-                  type="number"
+                <NumberInput
+                  className="w-36"
                   min={1}
                   max={50}
                   value={backup.max_backups}
-                  onChange={(e) =>
-                    setBackup({ ...backup, max_backups: Number(e.target.value) || 5 })
-                  }
-                  className="w-32 rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm"
+                  onChange={(v) => setBackup({ ...backup, max_backups: Math.max(1, v) })}
+                  formatThousands={false}
+                  showSteppers
                 />
               </div>
               <div>

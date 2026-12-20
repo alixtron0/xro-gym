@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { formatToman } from "../lib/format";
 import type { BankCard } from "../types";
 import { Checkbox, Select } from "./ui/Controls";
+import { NumberInput } from "./ui/NumberInput";
 
 interface Props {
   defaultPrice: number;
@@ -124,31 +125,16 @@ export function DropInModal({ defaultPrice, bankCards, devMode = false, onClose,
 
           <div className="grid grid-cols-3 gap-2.5">
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">کارتخوان</label>
-              <input
-                type="number"
-                value={paidPos}
-                onChange={(e) => setPaidPos(Number(e.target.value) || 0)}
-                className="w-full rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm focus:border-sky-500 outline-none"
-              />
+              <label className="block text-xs font-semibold text-slate-300 mb-1">کارتخوان</label>
+              <NumberInput value={paidPos} onChange={setPaidPos} suffix="ت" />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">نقدی</label>
-              <input
-                type="number"
-                value={paidCash}
-                onChange={(e) => setPaidCash(Number(e.target.value) || 0)}
-                className="w-full rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm focus:border-sky-500 outline-none"
-              />
+              <label className="block text-xs font-semibold text-slate-300 mb-1">نقدی</label>
+              <NumberInput value={paidCash} onChange={setPaidCash} suffix="ت" />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">کارت‌به‌کارت</label>
-              <input
-                type="number"
-                value={paidC2c}
-                onChange={(e) => setPaidC2c(Number(e.target.value) || 0)}
-                className="w-full rounded-xl border border-[#1a2e4d] px-3 py-2 text-sm focus:border-sky-500 outline-none"
-              />
+              <label className="block text-xs font-semibold text-slate-300 mb-1">کارت‌به‌کارت</label>
+              <NumberInput value={paidC2c} onChange={setPaidC2c} suffix="ت" />
             </div>
           </div>
 

@@ -616,6 +616,13 @@ pub fn edit_subscription(
     )
     .map_err(|e| e.to_string())?;
 
+    // Also update the latest checkin row of this session so MainDeskPage shows the new remaining sessions live
+    let _ = conn.execute(
+        "UPDATE checkins SET sessions_left_after = ?1
+         WHERE id = (SELECT id FROM checkins WHERE member_id = ?2 AND checkin_date >= ?3 ORDER BY id DESC LIMIT 1)",
+        params![new_sessions, member_id, &state.session_date],
+    );
+
     let mut parts = Vec::new();
     if add_days != 0 {
         parts.push(format!("{:+} روز", add_days));

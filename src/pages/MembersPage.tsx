@@ -41,24 +41,30 @@ export function MembersPage({
     setPage(1);
   }, [search, gender, sansId, subStatus, debtStatus, accessStatus, sortBy, pageSize]);
 
+  const fetchMembers = () => {
+    api
+      .listMembers({
+        search,
+        gender,
+        sans_id: Number(sansId) || 0,
+        sub_status: subStatus,
+        debt_status: debtStatus,
+        access_status: accessStatus,
+        sort_by: sortBy,
+        page,
+        page_size: pageSize,
+      })
+      .then(setData);
+  };
+
   useEffect(() => {
-    const t = setTimeout(() => {
-      api
-        .listMembers({
-          search,
-          gender,
-          sans_id: Number(sansId) || 0,
-          sub_status: subStatus,
-          debt_status: debtStatus,
-          access_status: accessStatus,
-          sort_by: sortBy,
-          page,
-          page_size: pageSize,
-        })
-        .then(setData);
-    }, 100);
+    const t = setTimeout(fetchMembers, 80);
     return () => clearTimeout(t);
-  }, [search, gender, sansId, subStatus, debtStatus, accessStatus, sortBy, page, pageSize, refreshTick]);
+  }, [search, gender, sansId, subStatus, debtStatus, accessStatus, sortBy, page, pageSize]);
+
+  useEffect(() => {
+    if (refreshTick > 0) fetchMembers();
+  }, [refreshTick]);
 
   const hasFilters =
     search.trim() !== "" ||
