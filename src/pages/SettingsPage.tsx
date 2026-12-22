@@ -8,6 +8,7 @@ import {
   Activity,
   CheckCircle2,
   Cloud,
+  Coffee,
   Cpu,
   CreditCard,
   DatabaseBackup,
@@ -30,6 +31,7 @@ import {
 import { api } from "../lib/api";
 import type {
   BankCard,
+  BuffetItem,
   DeviceConfig,
   FieldVisibility,
   GymSetupReport,
@@ -84,6 +86,14 @@ export function SettingsPage({
   const [newBankCard, setNewBankCard] = useState("");
   const [editBankId, setEditBankId] = useState<number | null>(null);
   const [editBankName, setEditBankName] = useState("");
+  const [buffetItems, setBuffetItems] = useState<BuffetItem[]>([]);
+  const [editBuffet, setEditBuffet] = useState<BuffetItem>({ id: 0, name: "", price: 0, is_active: true });
+
+  const loadBuffetItems = () => api.listBuffetItems().then(setBuffetItems);
+
+  useEffect(() => {
+    loadBuffetItems();
+  }, []);
   const [editDevice, setEditDevice] = useState<DeviceConfig | null>(null);
   const [newSans, setNewSans] = useState<Sans>({
     id: 0,
@@ -707,6 +717,77 @@ export function SettingsPage({
                       </>
                     )}
                   </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-[#0a1424] p-4 rounded-2xl border border-[#192c4a] space-y-3">
+              <div className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
+                <Coffee className="w-4 h-4" />
+                مدیریت آیتم‌های بوفه (قهوه، آب کوچک، آب بزرگ و...)
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                <input
+                  value={editBuffet.name}
+                  onChange={(e) => setEditBuffet({ ...editBuffet, name: e.target.value })}
+                  placeholder="نام آیتم بوفه (مثلاً شکلات، قهوه...)"
+                  className="md:col-span-2 rounded-xl border border-[#1a2e4d] bg-[#0c1728] px-3 py-2 text-sm"
+                />
+                <NumberInput
+                  value={editBuffet.price}
+                  onChange={(v) => setEditBuffet({ ...editBuffet, price: v })}
+                  suffix="ت"
+                />
+                <div className="flex gap-1.5">
+                  <button
+                    onClick={async () => {
+                      if (!editBuffet.name.trim()) return;
+                      await api.saveBuffetItem(editBuffet);
+                      onToast(editBuffet.id > 0 ? "آیتم بوفه ویرایش شد" : "آیتم بوفه اضافه شد");
+                      setEditBuffet({ id: 0, name: "", price: 0, is_active: true });
+                      loadBuffetItems();
+                    }}
+                    className="flex-1 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
+                  >
+                    {editBuffet.id > 0 ? "ذخیره" : "افزودن آیتم"}
+                  </button>
+                  {editBuffet.id > 0 && (
+                    <button
+                      onClick={() => setEditBuffet({ id: 0, name: "", price: 0, is_active: true })}
+                      className="px-2.5 py-2 rounded-xl bg-[#132440] text-slate-300 text-xs"
+                    >
+                      لغو
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {buffetItems.map((it) => (
+                  <div
+                    key={it.id}
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-xs text-amber-200 font-bold"
+                  >
+                    <span>{it.name}</span>
+                    <span className="text-white font-mono">{it.price.toLocaleString("fa-IR")} ت</span>
+                    <button
+                      onClick={() => setEditBuffet({ ...it })}
+                      className="text-sky-300 hover:text-white"
+                      title="ویرایش"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={async () => {
+                        await api.deleteBuffetItem(it.id);
+                        onToast(`«${it.name}» از بوفه حذف شد`);
+                        loadBuffetItems();
+                      }}
+                      className="text-rose-400 hover:text-rose-300"
+                      title="حذف"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 ))}
               </div>
             </div>

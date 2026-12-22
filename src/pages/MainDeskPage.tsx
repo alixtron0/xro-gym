@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Clock, Eye, LogOut, Search, Ticket, UserPlus, Users } from "lucide-react";
+import { Clock, Coffee, Eye, LogOut, Search, Ticket, UserPlus, Users } from "lucide-react";
 import { api } from "../lib/api";
 import type { CheckinRow, Sans, SettingsMap } from "../types";
 import { Select, Switch } from "../components/ui/Controls";
@@ -16,6 +16,7 @@ interface Props {
   onOpenMember: (id: number) => void;
   onOpenNewMember: () => void;
   onOpenDropIn: () => void;
+  onOpenBuffet: (row: CheckinRow) => void;
   onRefresh: () => void;
 }
 
@@ -31,6 +32,7 @@ export function MainDeskPage({
   onOpenMember,
   onOpenNewMember,
   onOpenDropIn,
+  onOpenBuffet,
   onRefresh,
 }: Props) {
   const [search, setSearch] = useState("");
@@ -196,7 +198,15 @@ export function MainDeskPage({
                     <td className="px-4 py-3 font-semibold text-slate-100">
                       {row.member_name || row.guest_name}
                     </td>
-                    <td className="px-4 py-3 text-slate-300">{row.sans_title}</td>
+                    <td className="px-4 py-3 text-slate-300">
+                      {row.sans_title === "بدون سانس" ? (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-xs font-bold">
+                          بدون سانس
+                        </span>
+                      ) : (
+                        row.sans_title
+                      )}
+                    </td>
                     <td className="px-4 py-3 font-mono text-sky-400">{row.enter_time}</td>
                     <td className="px-4 py-3 font-mono text-slate-400">
                       {row.exit_time ?? "—"}
@@ -237,10 +247,18 @@ export function MainDeskPage({
                       )}
                     </td>
                     <td className="px-4 py-3 text-left flex justify-end gap-1.5">
+                      <button
+                        data-tour={idx === 0 ? "desk-buffet-btn" : undefined}
+                        onClick={() => onOpenBuffet(row)}
+                        className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center gap-1 transition"
+                      >
+                        <Coffee className="w-3.5 h-3.5" />
+                        بوفه
+                      </button>
                       {row.member_id && (
                         <button
                           onClick={() => onOpenMember(row.member_id!)}
-                          className="px-2.5 py-1 rounded-lg bg-[#132440] hover:bg-sky-500/200/15 text-slate-200 hover:text-sky-400 text-xs font-semibold flex items-center gap-1 transition"
+                          className="px-2.5 py-1 rounded-lg bg-[#132440] hover:bg-sky-500/15 text-slate-200 hover:text-sky-400 text-xs font-semibold flex items-center gap-1 transition"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           پروفایل

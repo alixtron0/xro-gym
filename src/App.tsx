@@ -32,6 +32,7 @@ import { MaliPage } from "./pages/MaliPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { MemberProfileModal } from "./components/MemberProfileModal";
 import { DropInModal } from "./components/DropInModal";
+import { BuffetModal } from "./components/BuffetModal";
 import { PasswordModal } from "./components/PasswordModal";
 import { TutorialOverlay } from "./components/TutorialOverlay";
 
@@ -76,6 +77,7 @@ export default function App() {
   const heldKeysRef = useRef<Set<string>>(new Set());
   const devSeqRef = useRef("");
   const [dropInOpen, setDropInOpen] = useState(false);
+  const [buffetTarget, setBuffetTarget] = useState<CheckinRow | null>(null);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [pendingLock, setPendingLock] = useState<{
@@ -583,6 +585,7 @@ export default function App() {
                   onOpenMember={(id) => setProfileModal({ open: true, memberId: id })}
                   onOpenNewMember={() => setProfileModal({ open: true, memberId: null })}
                   onOpenDropIn={handleOpenDropIn}
+                  onOpenBuffet={(row) => setBuffetTarget(row)}
                   onRefresh={loadAll}
                 />
               )}
@@ -764,6 +767,21 @@ export default function App() {
           devMode={devMode}
           onClose={() => setDropInOpen(false)}
           onCreated={(m) => {
+            showToast(m);
+            loadAll();
+          }}
+        />
+      )}
+
+      {buffetTarget && (
+        <BuffetModal
+          memberId={buffetTarget.member_id ?? null}
+          memberName={buffetTarget.member_name || buffetTarget.guest_name || "مهمان"}
+          checkinId={buffetTarget.id}
+          bankCards={bankCards}
+          devMode={devMode}
+          onClose={() => setBuffetTarget(null)}
+          onSaved={(m) => {
             showToast(m);
             loadAll();
           }}

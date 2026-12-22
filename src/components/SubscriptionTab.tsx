@@ -50,6 +50,7 @@ export function SubscriptionTab({
   const [editReason, setEditReason] = useState("");
 
   const [settleSub, setSettleSub] = useState<Subscription | null>(null);
+  const [confirmReserveOpen, setConfirmReserveOpen] = useState(false);
   const [sPos, setSPos] = useState(0);
   const [sCash, setSCash] = useState(0);
   const [sC2c, setSC2c] = useState(0);
@@ -84,8 +85,7 @@ export function SubscriptionTab({
   const paidTotal = paidPos + paidCash + paidC2c;
   const debt = Math.max(0, finalTotal - paidTotal);
 
-  const submitSub = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const doRegisterSub = async () => {
     try {
       const created = await api.registerSubscription({
         member_id: member.id,
@@ -113,11 +113,34 @@ export function SubscriptionTab({
       setPaidC2c(0);
       setDiscount(0);
       setNote("");
+      setConfirmReserveOpen(false);
       await loadSubs();
       onRefresh();
     } catch (err) {
       onToast(String(err));
     }
+  };
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const willBeReserved =
+    !programOnly &&
+    Boolean(activeSub && activeSub.remaining_sessions > 0 && activeSub.end_date >= todayIso);
+
+  const submitSub = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (willBeReserved && activeSub) {
+      if (activeSub.debt_amount > 0) {
+        onToast("ابتدا بدهی اشتراک فعال فعلی را تسویه کنید، سپس اشتراک رزرو ثبت کنید");
+        return;
+      }
+      if (reservedSubs.length >= 1) {
+        onToast("این عضو هم‌اکنون ۱ اشتراک رزرو دارد (حداکثر ۱ رزرو مجاز است)");
+        return;
+      }
+      setConfirmReserveOpen(true);
+      return;
+    }
+    await doRegisterSub();
   };
 
   const submitEdit = async () => {
@@ -332,10 +355,11 @@ export function SubscriptionTab({
                     await loadSubs();
                     onRefresh();
                   }}
-                  className="p-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400"
+                  className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 text-xs font-bold flex items-center gap-1"
                   title="حذف رزرو"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
+                  حذف رزرو
                 </button>
               </div>
             </div>
@@ -628,6 +652,43 @@ export function SubscriptionTab({
         </div>
         </div>
       </form>
+
+      {confirmReserveOpen && activeSub && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#0c1728] border border-amber-500/45 shadow-2xl p-5 space-y-4">
+            <h3 className="font-extrabold text-base text-amber-300">
+              تأیید ثبت اشتراک به‌صورت رزرو
+            </h3>
+            <p className="text-sm text-slate-200 leading-relaxed">
+              این عضو هم‌اکنون اشتراک فعال{" "}
+              <strong className="text-white">«{activeSub.plan_title}»</strong> با{" "}
+              <strong className="text-sky-300">{activeSub.remaining_sessions} جلسه</strong> باقی‌مانده
+              تا تاریخ <strong className="text-sky-300">{toJalaliDate(activeSub.end_date)}</strong>{" "}
+              دارد.
+              <br />
+              اشتراک جدید (<strong>{selectedPlan?.title}</strong>) به‌صورت{" "}
+              <strong className="text-amber-300">رزرو</strong> ثبت می‌شود و پس از اتمام اشتراک فعلی
+              به‌طور خودکار فعال خواهد شد.
+            </p>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={doRegisterSub}
+                className="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm"
+              >
+                بله، ثبت به‌عنوان رزرو
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmReserveOpen(false)}
+                className="px-4 py-2.5 rounded-xl bg-[#132440] hover:bg-[#1c3359] text-slate-200 font-bold text-sm"
+              >
+                انصراف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

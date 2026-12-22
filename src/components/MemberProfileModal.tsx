@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   AlertTriangle,
+  Coffee,
   CreditCard,
   Fingerprint,
   History,
@@ -19,6 +20,7 @@ import { isTutorialActive } from "../lib/tutorialSandbox";
 import { formatToman, toJalaliDate, txTypeLabel } from "../lib/format";
 import type {
   BankCard,
+  BuffetOrder,
   CheckinRow,
   FingerprintInfo,
   Member,
@@ -28,8 +30,9 @@ import type {
   Transaction,
 } from "../types";
 import { SubscriptionTab } from "./SubscriptionTab";
-import { Checkbox } from "./ui/Controls";
+import { Checkbox, Select } from "./ui/Controls";
 import { JalaliDatePicker } from "./ui/JalaliDatePicker";
+import { NumberInput } from "./ui/NumberInput";
 
 interface Props {
   memberId: number | null;
@@ -82,17 +85,25 @@ export function MemberProfileModal({
   const [waitingForCard, setWaitingForCard] = useState(false);
   const [waitingForFinger, setWaitingForFinger] = useState(false);
   const [fingerprints, setFingerprints] = useState<FingerprintInfo[]>([]);
+  const [buffetOrders, setBuffetOrders] = useState<BuffetOrder[]>([]);
+  const [settleBuffet, setSettleBuffet] = useState<BuffetOrder | null>(null);
+  const [bPos, setBPos] = useState(0);
+  const [bCash, setBCash] = useState(0);
+  const [bC2c, setBC2c] = useState(0);
+  const [bC2cAcc, setBC2cAcc] = useState(bankCards[0]?.name ?? "");
   const [checkins, setCheckins] = useState<CheckinRow[]>([]);
   const [txs, setTxs] = useState<Transaction[]>([]);
   const [saving, setSaving] = useState(false);
 
   const loadMember = async (id: number) => {
-    const [m, fps] = await Promise.all([
+    const [m, fps, bOrders] = await Promise.all([
       api.getMemberDetail(id),
       api.listMemberFingerprints(id),
+      api.listMemberBuffetOrders(id),
     ]);
     setMember(m);
     setFingerprints(fps);
+    setBuffetOrders(bOrders);
     setFirstName(m.first_name);
     setLastName(m.last_name);
     setNationalCode(m.national_code);
@@ -362,6 +373,102 @@ export function MemberProfileModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 bg-[#0c1728]">
+          {member && buffetOrders.some((b) => b.debt_amount > 0) && (
+            <div className="mb-5 rounded-2xl border border-amber-500/45 bg-amber-500/10 p-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-amber-300 font-extrabold text-xs">
+                <Coffee className="w-4 h-4" />
+                <span>سفارش‌های بوفه پرداخت‌نشده</span>
+              </div>
+              {buffetOrders
+                .filter((b) => b.debt_amount > 0)
+                .map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0c1728]/90 border border-amber-500/25 px-3.5 py-2.5 text-xs"
+                  >
+                    <div>
+                      <span className="font-bold text-slate-100">{b.items_summary}</span>
+                      <span className="text-slate-400 mr-2">
+                        ({toJalaliDate(b.order_date)} {b.order_time})
+                      </span>
+                      <span className="text-rose-400 font-extrabold mr-2">
+                        بدهی: {formatToman(b.debt_amount)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettleBuffet(b);
+                        setBPos(b.debt_amount);
+                        setBCash(0);
+                        setBC2c(0);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                    >
+                      تسویه بوفه
+                    </button>
+                  </div>
+                ))}
+
+              {settleBuffet && (
+                <div className="rounded-xl bg-[#0a1424] border border-emerald-500/35 p-3 space-y-2.5">
+                  <div className="text-xs font-bold text-emerald-300">
+                    تسویه «{settleBuffet.items_summary}» — مبلغ: {formatToman(settleBuffet.debt_amount)}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">کارتخوان</label>
+                      <NumberInput value={bPos} onChange={setBPos} suffix="ت" />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">نقدی</label>
+                      <NumberInput value={bCash} onChange={setBCash} suffix="ت" />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">کارت‌به‌کارت</label>
+                      <NumberInput value={bC2c} onChange={setBC2c} suffix="ت" />
+                    </div>
+                  </div>
+                  {bC2c > 0 && bankCards.length > 0 && (
+                    <Select
+                      value={bC2cAcc}
+                      onChange={setBC2cAcc}
+                      options={bankCards.map((c) => ({ value: c.name, label: `به کارت: ${c.name}` }))}
+                    />
+                  )}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.settleBuffetOrder({
+                          order_id: settleBuffet.id,
+                          paid_pos: bPos,
+                          paid_cash: bCash,
+                          paid_card_to_card: bC2c,
+                          card_to_card_account: bC2c > 0 ? bC2cAcc : "",
+                          dev_mode: devMode,
+                        });
+                        setSettleBuffet(null);
+                        await loadMember(member.id);
+                        onSaved();
+                        onToast("بدهی بوفه تسویه شد");
+                      }}
+                      className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                    >
+                      ثبت تسویه بوفه
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSettleBuffet(null)}
+                      className="px-3 py-1.5 rounded-xl bg-[#132440] text-slate-300 text-xs"
+                    >
+                      انصراف
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {tab === "info" && (
             <form
               onSubmit={submitInfo}
@@ -661,7 +768,15 @@ export function MemberProfileModal({
                       <td className="p-2.5">{toJalaliDate(c.checkin_date)}</td>
                       <td className="p-2.5 font-mono">{c.enter_time}</td>
                       <td className="p-2.5 font-mono">{c.exit_time ?? "داخل باشگاه"}</td>
-                      <td className="p-2.5">{c.sans_title}</td>
+                      <td className="p-2.5">
+                        {c.sans_title === "بدون سانس" || c.auth_type === "manual_no_sans" ? (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-xs font-bold">
+                            بدون سانس
+                          </span>
+                        ) : (
+                          c.sans_title
+                        )}
+                      </td>
                       <td className="p-2.5">{c.locker_number ?? "—"}</td>
                       <td className="p-2.5">{c.sessions_left_after ?? "—"}</td>
                     </tr>

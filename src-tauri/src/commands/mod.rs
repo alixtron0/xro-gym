@@ -1,3 +1,4 @@
+pub mod buffet;
 pub mod checkins;
 pub mod lockers;
 pub mod members;

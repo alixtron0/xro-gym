@@ -35,6 +35,10 @@ export function txTypeLabel(txType: string): string {
       return "تسویه بدهی";
     case "drop_in":
       return "سانس آزاد";
+    case "buffet":
+      return "بوفه";
+    case "buffet_settlement":
+      return "تسویه بوفه";
     default:
       return txType;
   }

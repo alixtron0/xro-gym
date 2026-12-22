@@ -30,33 +30,40 @@ export function TutorialOverlay({ onNavigate, onScenario, onClose }: Props) {
   }, [idx]);
 
   useEffect(() => {
+    let scrolledOnce = false;
     const update = () => {
       setWinSize({ w: window.innerWidth, h: window.innerHeight });
       const el =
-        document.querySelector(`[data-tour="${step.target}"]`) ||
+        (document.querySelector(`[data-tour="${step.target}"]`) as HTMLElement | null) ||
         (step.fallbackTarget
-          ? document.querySelector(`[data-tour="${step.fallbackTarget}"]`)
+          ? (document.querySelector(`[data-tour="${step.fallbackTarget}"]`) as HTMLElement | null)
           : null);
       if (el) {
+        if (!scrolledOnce) {
+          scrolledOnce = true;
+          el.scrollIntoView({ behavior: "instant" as ScrollBehavior, block: "center", inline: "nearest" });
+        }
         const r = el.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
-          const pad = 8;
-          setRect({
-            left: Math.max(4, r.left - pad),
-            top: Math.max(40, r.top - pad),
-            width: Math.min(window.innerWidth - 8, r.width + pad * 2),
-            height: Math.min(window.innerHeight - 44, r.height + pad * 2),
-          });
-          return;
+          const pad = 10;
+          const left = Math.max(4, Math.round(r.left - pad));
+          const top = Math.max(38, Math.round(r.top - pad));
+          const right = Math.min(window.innerWidth - 4, Math.round(r.right + pad));
+          const bottom = Math.min(window.innerHeight - 4, Math.round(r.bottom + pad));
+          if (right > left + 8 && bottom > top + 8) {
+            setRect({ left, top, width: right - left, height: bottom - top });
+            return;
+          }
         }
       }
       setRect(null);
     };
 
-    update();
+    const initTimer = setTimeout(update, 60);
     const timer = setInterval(update, 140);
     window.addEventListener("resize", update);
     return () => {
+      clearTimeout(initTimer);
       clearInterval(timer);
       window.removeEventListener("resize", update);
     };
@@ -115,23 +122,23 @@ export function TutorialOverlay({ onNavigate, onScenario, onClose }: Props) {
       {rect ? (
         <>
           <div
-            className="fixed left-0 right-0 z-[85] bg-[#020712]/72 backdrop-blur-[3px] transition-all duration-200"
+            className="fixed left-0 right-0 z-[85] bg-[#020712]/72 backdrop-blur-[3px]"
             style={{ top: 36, height: Math.max(0, rect.top - 36) }}
           />
           <div
-            className="fixed left-0 right-0 bottom-0 z-[85] bg-[#020712]/72 backdrop-blur-[3px] transition-all duration-200"
+            className="fixed left-0 right-0 bottom-0 z-[85] bg-[#020712]/72 backdrop-blur-[3px]"
             style={{ top: rect.top + rect.height }}
           />
           <div
-            className="fixed left-0 z-[85] bg-[#020712]/72 backdrop-blur-[3px] transition-all duration-200"
+            className="fixed left-0 z-[85] bg-[#020712]/72 backdrop-blur-[3px]"
             style={{ top: rect.top, height: rect.height, width: rect.left }}
           />
           <div
-            className="fixed right-0 z-[85] bg-[#020712]/72 backdrop-blur-[3px] transition-all duration-200"
+            className="fixed right-0 z-[85] bg-[#020712]/72 backdrop-blur-[3px]"
             style={{ top: rect.top, height: rect.height, left: rect.left + rect.width }}
           />
           <div
-            className="fixed z-[86] pointer-events-none rounded-2xl border-2 border-sky-400 shadow-[0_0_28px_rgba(56,189,248,0.65)] transition-all duration-200"
+            className="fixed z-[86] pointer-events-none rounded-2xl border-2 border-sky-400 shadow-[0_0_28px_rgba(56,189,248,0.65)]"
             style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
           />
         </>

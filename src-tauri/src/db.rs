@@ -147,6 +147,22 @@ fn seed_defaults(conn: &Connection) -> Result<(), String> {
             params![k, v],
         );
     }
+
+    let buffet_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM buffet_items", [], |r| r.get(0))
+        .unwrap_or(0);
+    if buffet_count == 0 {
+        for (name, price) in [
+            ("قهوه", 60_000i64),
+            ("آب کوچک", 15_000i64),
+            ("آب بزرگ", 25_000i64),
+        ] {
+            let _ = conn.execute(
+                "INSERT INTO buffet_items (name, price, is_active) VALUES (?1, ?2, 1)",
+                params![name, price],
+            );
+        }
+    }
     Ok(())
 }
 
@@ -332,4 +348,32 @@ CREATE TABLE IF NOT EXISTS bank_cards (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE
 );
+
+CREATE TABLE IF NOT EXISTS buffet_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  price INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS buffet_orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER,
+  member_name TEXT NOT NULL DEFAULT '',
+  checkin_id INTEGER,
+  items_json TEXT NOT NULL DEFAULT '[]',
+  items_summary TEXT NOT NULL DEFAULT '',
+  total_amount INTEGER NOT NULL DEFAULT 0,
+  paid_pos INTEGER NOT NULL DEFAULT 0,
+  paid_cash INTEGER NOT NULL DEFAULT 0,
+  paid_card_to_card INTEGER NOT NULL DEFAULT 0,
+  card_to_card_account TEXT NOT NULL DEFAULT '',
+  paid_total INTEGER NOT NULL DEFAULT 0,
+  debt_amount INTEGER NOT NULL DEFAULT 0,
+  order_date TEXT NOT NULL,
+  order_time TEXT NOT NULL,
+  is_settled INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_buffet_member ON buffet_orders(member_id);
 "#;

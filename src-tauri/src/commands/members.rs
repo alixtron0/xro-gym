@@ -21,7 +21,8 @@ pub fn query_member_by_id(conn: &Connection, member_id: i64) -> Result<Member, S
                 m.photo_base64, m.notes, m.is_active, m.is_blocked, COALESCE(m.is_dev, 0), m.created_at,
                 (SELECT c.card_number FROM cards c WHERE c.member_id = m.id AND c.is_active = 1 LIMIT 1),
                 (SELECT COUNT(*) FROM fingerprints f WHERE f.member_id = m.id AND f.is_active = 1),
-                COALESCE((SELECT SUM(s.debt_amount) FROM subscriptions s WHERE s.member_id = m.id AND s.debt_amount > 0), 0),
+                (COALESCE((SELECT SUM(s.debt_amount) FROM subscriptions s WHERE s.member_id = m.id AND s.debt_amount > 0), 0)
+                 + COALESCE((SELECT SUM(b.debt_amount) FROM buffet_orders b WHERE b.member_id = m.id AND b.debt_amount > 0), 0)),
                 (SELECT s.end_date FROM subscriptions s WHERE s.member_id = m.id AND s.is_active = 1 AND s.sub_type != 'program_only' ORDER BY s.id DESC LIMIT 1),
                 (SELECT s.remaining_sessions FROM subscriptions s WHERE s.member_id = m.id AND s.is_active = 1 AND s.sub_type != 'program_only' ORDER BY s.id DESC LIMIT 1),
                 (SELECT sn.title FROM subscriptions s JOIN sans sn ON sn.id = s.sans_id WHERE s.member_id = m.id AND s.is_active = 1 AND s.sub_type != 'program_only' ORDER BY s.id DESC LIMIT 1)
@@ -391,6 +392,28 @@ pub fn register_subscription(
         )
         .unwrap_or(0)
     };
+    if has_active_plan > 0 {
+        let active_debt: i64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(debt_amount), 0) FROM subscriptions WHERE member_id = ?1 AND status = 'active' AND sub_type != 'program_only' AND debt_amount > 0",
+                params![input.member_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if active_debt > 0 {
+            return Err("تا زمانی که بدهی اشتراک فعال فعلی تسویه نشده، امکان ثبت اشتراک رزرو وجود ندارد".to_string());
+        }
+        let reserved_cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM subscriptions WHERE member_id = ?1 AND status = 'reserved'",
+                params![input.member_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if reserved_cnt >= 1 {
+            return Err("این عضو در حال حاضر یک اشتراک رزرو دارد (حداکثر ۱ اشتراک رزرو مجاز است)".to_string());
+        }
+    }
     let sub_status = if has_active_plan > 0 { "reserved" } else { "active" };
     let is_active_int = if sub_status == "active" { 1 } else { 0 };
 
@@ -754,7 +777,8 @@ pub fn get_member_checkins(
     let mut stmt = conn
         .prepare(
             "SELECT c.id, c.member_id, COALESCE(m.first_name || ' ' || m.last_name, c.guest_name),
-                    c.guest_name, c.subscription_id, COALESCE(sn.title, 'سانس آزاد'),
+                    c.guest_name, c.subscription_id,
+                    CASE WHEN c.auth_type = 'manual_no_sans' THEN 'بدون سانس' ELSE COALESCE(sn.title, 'سانس آزاد') END,
                     c.locker_number, c.auth_type, c.card_number, c.checkin_date,
                     c.enter_time, c.exit_time, c.sessions_left_after, c.status
              FROM checkins c

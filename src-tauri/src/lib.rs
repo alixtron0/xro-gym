@@ -141,6 +141,12 @@ pub fn run() {
             commands::settings::apply_template,
             commands::settings::optimize_sensor_fingerprints,
             commands::settings::gym_arrival_setup,
+            commands::buffet::list_buffet_items,
+            commands::buffet::save_buffet_item,
+            commands::buffet::delete_buffet_item,
+            commands::buffet::create_buffet_order,
+            commands::buffet::list_member_buffet_orders,
+            commands::buffet::settle_buffet_order,
             commands::migrate::import_legacy_json,
         ])
         .build(tauri::generate_context!())

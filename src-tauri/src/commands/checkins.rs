@@ -306,16 +306,36 @@ pub async fn handle_scan(
                 &full_name,
             );
             packets_to_send.push((dev_ip, exit_pkt));
+
+            let unpaid_buffet: i64 = conn
+                .query_row(
+                    "SELECT COALESCE(SUM(debt_amount), 0) FROM buffet_orders WHERE member_id = ?1 AND debt_amount > 0",
+                    params![mid],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let buffet_alert = if unpaid_buffet > 0 {
+                Some(format!(
+                    "هشدار بوفه: «{full_name}» مبلغ {unpaid_buffet} تومان بدهی پرداخت‌نشده بوفه دارد!"
+                ))
+            } else {
+                None
+            };
+
             ScanOutcome {
                 action: "exit".to_string(),
-                alert_reason: None,
+                alert_reason: buffet_alert,
                 member_id: Some(mid),
                 card_number: card_or_finger_id,
                 auth_type,
                 locker_number: locker_num,
-                open_profile: show_profile,
+                open_profile: show_profile || unpaid_buffet > 0,
                 open_register: false,
-                message: format!("خروج {full_name} ثبت شد"),
+                message: if unpaid_buffet > 0 {
+                    format!("خروج {full_name} — بدهی بوفه پرداخت نشده!")
+                } else {
+                    format!("خروج {full_name} ثبت شد")
+                },
             }
         } else {
             // Auto-promote a reserved subscription if current active is exhausted or expired
@@ -510,7 +530,8 @@ pub fn list_today_checkins(
     let (sql, param_date) = if let Some(d) = date {
         (
             "SELECT c.id, c.member_id, COALESCE(m.first_name || ' ' || m.last_name, c.guest_name),
-                    c.guest_name, c.subscription_id, COALESCE(sn.title, 'سانس آزاد'),
+                    c.guest_name, c.subscription_id,
+                    CASE WHEN c.auth_type = 'manual_no_sans' THEN 'بدون سانس' ELSE COALESCE(sn.title, 'سانس آزاد') END,
                     c.locker_number, c.auth_type, c.card_number, c.checkin_date,
                     c.enter_time, c.exit_time, c.sessions_left_after, c.status
              FROM checkins c
@@ -522,7 +543,8 @@ pub fn list_today_checkins(
     } else {
         (
             "SELECT c.id, c.member_id, COALESCE(m.first_name || ' ' || m.last_name, c.guest_name),
-                    c.guest_name, c.subscription_id, COALESCE(sn.title, 'سانس آزاد'),
+                    c.guest_name, c.subscription_id,
+                    CASE WHEN c.auth_type = 'manual_no_sans' THEN 'بدون سانس' ELSE COALESCE(sn.title, 'سانس آزاد') END,
                     c.locker_number, c.auth_type, c.card_number, c.checkin_date,
                     c.enter_time, c.exit_time, c.sessions_left_after, c.status
              FROM checkins c
@@ -798,20 +820,13 @@ pub async fn manual_checkin(
             return Err("این عضو هم‌اکنون داخل باشگاه است".to_string());
         }
 
-        let sub: (i64, i64, String, i64) = conn
+        let sub: Option<(i64, i64, String, i64)> = conn
             .query_row(
                 "SELECT id, sans_id, end_date, remaining_sessions FROM subscriptions WHERE member_id = ?1 AND COALESCE(status,'active') = 'active' AND sub_type != 'program_only' ORDER BY id DESC LIMIT 1",
                 params![member_id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
-            .map_err(|_| "این عضو اشتراک فعالی ندارد".to_string())?;
-
-        if sub.2 < today {
-            return Err("تاریخ اعتبار اشتراک به پایان رسیده است".to_string());
-        }
-        if sub.3 <= 0 {
-            return Err("تعداد جلسات اشتراک به پایان رسیده است".to_string());
-        }
+            .ok();
 
         let behavior_str: String = conn
             .query_row("SELECT value FROM settings WHERE key = 'behavior'", [], |r| r.get(0))
@@ -819,15 +834,37 @@ pub async fn manual_checkin(
         let behavior: Value = serde_json::from_str(&behavior_str).unwrap_or_default();
         let locker_algo = behavior["locker_algorithm"].as_str().unwrap_or("circular");
 
-        let new_rem = (sub.3 - 1).max(0);
-        let _ = conn.execute("UPDATE subscriptions SET remaining_sessions = ?1 WHERE id = ?2", params![new_rem, sub.0]);
         let locker_num = allocate_locker(&conn, locker_algo, Some(member_id), "");
-        conn.execute(
-            "INSERT INTO checkins (member_id, subscription_id, sans_id, locker_number, auth_type, checkin_date, enter_time, sessions_left_after, status)
-             VALUES (?1,?2,?3,?4,'manual',?5,?6,?7,'inside')",
-            params![member_id, sub.0, sub.1, locker_num, today, now_t, new_rem],
-        )
-        .map_err(|e| e.to_string())?;
+        let valid_sub = sub.filter(|s| s.2 >= today && s.3 > 0);
+        let m = if let Some(s) = valid_sub {
+            let new_rem = (s.3 - 1).max(0);
+            let _ = conn.execute(
+                "UPDATE subscriptions SET remaining_sessions = ?1 WHERE id = ?2",
+                params![new_rem, s.0],
+            );
+            conn.execute(
+                "INSERT INTO checkins (member_id, subscription_id, sans_id, locker_number, auth_type, checkin_date, enter_time, sessions_left_after, status)
+                 VALUES (?1,?2,?3,?4,'manual',?5,?6,?7,'inside')",
+                params![member_id, s.0, s.1, locker_num, today, now_t, new_rem],
+            )
+            .map_err(|e| e.to_string())?;
+            format!(
+                "ورود دستی {full_name} ثبت شد — {}",
+                locker_num.map(|n| format!("کمد {n}")).unwrap_or_else(|| "بدون کمد".to_string())
+            )
+        } else {
+            // Operator clicked manual enter even without active time/sessions -> record as "بدون سانس"
+            conn.execute(
+                "INSERT INTO checkins (member_id, subscription_id, sans_id, locker_number, auth_type, checkin_date, enter_time, sessions_left_after, status)
+                 VALUES (?1,NULL,NULL,?2,'manual_no_sans',?3,?4,NULL,'inside')",
+                params![member_id, locker_num, today, now_t],
+            )
+            .map_err(|e| e.to_string())?;
+            format!(
+                "ورود بدون سانس {full_name} ثبت شد — {}",
+                locker_num.map(|n| format!("کمد {n}")).unwrap_or_else(|| "بدون کمد".to_string())
+            )
+        };
 
         let locker_dev: Option<(i64, String)> = conn
             .query_row("SELECT id, ip FROM devices WHERE role = 'locker' AND is_enabled = 1 LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -840,10 +877,6 @@ pub async fn manual_checkin(
         } else {
             None
         };
-        let m = format!(
-            "ورود دستی {full_name} ثبت شد — {}",
-            locker_num.map(|n| format!("کمد {n}")).unwrap_or_else(|| "بدون کمد".to_string())
-        );
         (m, pkt)
     };
 

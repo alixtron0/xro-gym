@@ -2,6 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTutorialActive, sandboxApi } from "./tutorialSandbox";
 import type {
   BankCard,
+  BuffetItem,
+  BuffetOrder,
+  BuffetOrderLine,
   CheckinRow,
   DeviceConfig,
   FingerprintInfo,
@@ -202,4 +205,58 @@ export const api = {
     invoke<string>("apply_template", { templateId, gymName }),
   optimizeSensorFingerprints: () => invoke<string>("optimize_sensor_fingerprints"),
   gymArrivalSetup: () => invoke<GymSetupReport>("gym_arrival_setup"),
+
+  listBuffetItems: () =>
+    isTutorialActive()
+      ? Promise.resolve<BuffetItem[]>([
+          { id: 1, name: "قهوه", price: 60000, is_active: true },
+          { id: 2, name: "آب کوچک", price: 15000, is_active: true },
+          { id: 3, name: "آب بزرگ", price: 25000, is_active: true },
+        ])
+      : invoke<BuffetItem[]>("list_buffet_items"),
+  saveBuffetItem: (item: BuffetItem) =>
+    isTutorialActive() ? Promise.resolve(item.id || 10) : invoke<number>("save_buffet_item", { item }),
+  deleteBuffetItem: (id: number) =>
+    isTutorialActive() ? Promise.resolve() : invoke<void>("delete_buffet_item", { id }),
+  createBuffetOrder: (input: {
+    member_id: number | null;
+    member_name: string;
+    checkin_id: number | null;
+    lines: BuffetOrderLine[];
+    paid_pos: number;
+    paid_cash: number;
+    paid_card_to_card: number;
+    card_to_card_account: string;
+    note: string;
+    dev_mode?: boolean;
+  }) =>
+    isTutorialActive()
+      ? Promise.resolve<BuffetOrder>({
+          id: 999,
+          member_id: input.member_id,
+          member_name: input.member_name,
+          checkin_id: input.checkin_id,
+          items_summary: input.lines.map((l) => `${l.name} × ${l.qty}`).join("، "),
+          total_amount: input.lines.reduce((s, l) => s + l.qty * l.unit_price, 0),
+          paid_total: input.paid_pos + input.paid_cash + input.paid_card_to_card,
+          debt_amount: Math.max(
+            0,
+            input.lines.reduce((s, l) => s + l.qty * l.unit_price, 0) -
+              (input.paid_pos + input.paid_cash + input.paid_card_to_card)
+          ),
+          order_date: new Date().toISOString().slice(0, 10),
+          order_time: "12:00:00",
+          is_settled: true,
+        })
+      : invoke<BuffetOrder>("create_buffet_order", { input }),
+  listMemberBuffetOrders: (memberId: number) =>
+    isTutorialActive() ? Promise.resolve<BuffetOrder[]>([]) : invoke<BuffetOrder[]>("list_member_buffet_orders", { memberId }),
+  settleBuffetOrder: (input: {
+    order_id: number;
+    paid_pos: number;
+    paid_cash: number;
+    paid_card_to_card: number;
+    card_to_card_account: string;
+    dev_mode?: boolean;
+  }) => (isTutorialActive() ? Promise.resolve(0) : invoke<number>("settle_buffet_order", { input })),
 };

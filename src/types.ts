@@ -231,6 +231,34 @@ export interface BankCard {
   name: string;
 }
 
+export interface BuffetItem {
+  id: number;
+  name: string;
+  price: number;
+  is_active: boolean;
+}
+
+export interface BuffetOrderLine {
+  item_id: number;
+  name: string;
+  qty: number;
+  unit_price: number;
+}
+
+export interface BuffetOrder {
+  id: number;
+  member_id?: number | null;
+  member_name: string;
+  checkin_id?: number | null;
+  items_summary: string;
+  total_amount: number;
+  paid_total: number;
+  debt_amount: number;
+  order_date: string;
+  order_time: string;
+  is_settled: boolean;
+}
+
 export interface FingerprintInfo {
   id: number;
   member_id: number;
