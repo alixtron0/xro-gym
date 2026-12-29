@@ -42,7 +42,37 @@ pub fn init_db(db_path: &Path) -> Result<Connection, String> {
     let _ = conn.execute("ALTER TABLE members ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0", []);
 
     seed_defaults(&conn)?;
+    reconcile_lockers(&conn);
     Ok(conn)
+}
+
+fn reconcile_lockers(conn: &Connection) {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    // Close any stale 'inside' checkins from previous days
+    let _ = conn.execute(
+        "UPDATE checkins SET status = 'exited', exit_time = COALESCE(exit_time, '23:59:59') WHERE status = 'inside' AND checkin_date < ?1",
+        params![today],
+    );
+    // Free any 'occupied' locker that has no active 'inside' checkin today
+    let _ = conn.execute(
+        "UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = ''
+         WHERE status = 'occupied'
+           AND number NOT IN (
+             SELECT locker_number FROM checkins
+             WHERE status = 'inside' AND checkin_date >= ?1 AND locker_number IS NOT NULL
+           )",
+        params![today],
+    );
+    // Ensure any locker held by an active 'inside' checkin today is marked 'occupied'
+    let _ = conn.execute(
+        "UPDATE lockers SET status = 'occupied'
+         WHERE status = 'free'
+           AND number IN (
+             SELECT locker_number FROM checkins
+             WHERE status = 'inside' AND checkin_date >= ?1 AND locker_number IS NOT NULL
+           )",
+        params![today],
+    );
 }
 
 fn seed_defaults(conn: &Connection) -> Result<(), String> {

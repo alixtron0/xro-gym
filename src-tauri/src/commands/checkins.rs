@@ -22,24 +22,88 @@ fn time_in_range(now: &str, start: &str, end: &str) -> bool {
     now >= start && now <= end
 }
 
-fn allocate_locker(conn: &Connection, algorithm: &str, member_id: Option<i64>, guest_name: &str) -> Option<i64> {
+fn allocate_locker(
+    conn: &Connection,
+    session_date: &str,
+    algorithm: &str,
+    member_id: Option<i64>,
+    guest_name: &str,
+) -> Option<i64> {
     if algorithm == "manual" {
         return None;
     }
+    // If this member already holds an occupied locker, reuse it instead of double-allocating
+    if let Some(mid) = member_id {
+        if let Ok(existing) = conn.query_row(
+            "SELECT number FROM lockers WHERE status = 'occupied' AND current_member_id = ?1 LIMIT 1",
+            params![mid],
+            |r| r.get::<_, i64>(0),
+        ) {
+            return Some(existing);
+        }
+    }
+
     let sql = if algorithm == "lowest" {
-        "SELECT number FROM lockers WHERE status = 'free' ORDER BY number ASC LIMIT 1"
+        "SELECT number FROM lockers
+         WHERE status = 'free'
+           AND number NOT IN (
+             SELECT locker_number FROM checkins
+             WHERE status = 'inside' AND checkin_date >= ?1 AND locker_number IS NOT NULL
+           )
+         ORDER BY number ASC LIMIT 1"
     } else {
-        // circular: pick least-recently released free locker
-        "SELECT number FROM lockers WHERE status = 'free' ORDER BY COALESCE(last_released_at, '1970-01-01') ASC, number ASC LIMIT 1"
+        "SELECT number FROM lockers
+         WHERE status = 'free'
+           AND number NOT IN (
+             SELECT locker_number FROM checkins
+             WHERE status = 'inside' AND checkin_date >= ?1 AND locker_number IS NOT NULL
+           )
+         ORDER BY COALESCE(last_released_at, '1970-01-01') ASC, number ASC LIMIT 1"
     };
-    let num: Option<i64> = conn.query_row(sql, [], |r| r.get(0)).ok();
-    if let Some(n) = num {
+
+    for _ in 0..5 {
+        let num: Option<i64> = conn.query_row(sql, params![session_date], |r| r.get(0)).ok();
+        let Some(n) = num else {
+            return None;
+        };
+        let changed = conn
+            .execute(
+                "UPDATE lockers
+                 SET status = 'occupied', current_member_id = ?1, current_guest_name = ?2, assigned_at = datetime('now','localtime')
+                 WHERE number = ?3 AND status = 'free'",
+                params![member_id, guest_name, n],
+            )
+            .unwrap_or(0);
+        if changed == 1 {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn release_locker_if_unused(conn: &Connection, session_date: &str, locker_num: i64) {
+    // Only mark free if no other active 'inside' checkin still holds this locker
+    let other_holder: Option<(Option<i64>, String)> = conn
+        .query_row(
+            "SELECT member_id, COALESCE(guest_name, '') FROM checkins
+             WHERE status = 'inside' AND checkin_date >= ?1 AND locker_number = ?2
+             ORDER BY id DESC LIMIT 1",
+            params![session_date, locker_num],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok();
+
+    if let Some((mid, gname)) = other_holder {
         let _ = conn.execute(
-            "UPDATE lockers SET status = 'occupied', current_member_id = ?1, current_guest_name = ?2, assigned_at = datetime('now','localtime') WHERE number = ?3",
-            params![member_id, guest_name, n],
+            "UPDATE lockers SET status = 'occupied', current_member_id = ?1, current_guest_name = ?2 WHERE number = ?3",
+            params![mid, gname, locker_num],
+        );
+    } else {
+        let _ = conn.execute(
+            "UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', last_released_at = datetime('now','localtime') WHERE number = ?1",
+            params![locker_num],
         );
     }
-    num
 }
 
 #[tauri::command]
@@ -294,10 +358,7 @@ pub async fn handle_scan(
                 params![now_t, cid],
             );
             if let Some(ln) = locker_num {
-                let _ = conn.execute(
-                    "UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', last_released_at = datetime('now','localtime') WHERE number = ?1",
-                    params![ln],
-                );
+                release_locker_if_unused(&conn, &state.session_date, ln);
             }
             let exit_pkt = build_exit_packet(
                 device_id as u16,
@@ -470,19 +531,23 @@ pub async fn handle_scan(
                 params![new_rem, sub_id],
             );
 
-            let locker_num = allocate_locker(&conn, locker_algo, Some(mid), "");
+            let locker_num = allocate_locker(&conn, &state.session_date, locker_algo, Some(mid), "");
             let _ = conn.execute(
                 "INSERT INTO checkins (member_id, subscription_id, sans_id, locker_number, device_id, auth_type, card_number, checkin_date, enter_time, sessions_left_after, status)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'inside')",
                 params![mid, sub_id, sans_id, locker_num, device_id, auth_type, card_or_finger_id, today, now_t, new_rem],
             );
 
+            let remain_days: u16 = chrono::NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+                .map(|ed| (ed - chrono::Local::now().date_naive()).num_days().max(0) as u16)
+                .unwrap_or(0);
+
             let enter_pkt = build_enter_packet(
                 device_id as u16,
                 card_or_finger_id as u32,
                 locker_num.unwrap_or(0) as u16,
                 new_rem as u16,
-                30,
+                remain_days,
                 25,
                 &full_name,
             );
@@ -599,10 +664,7 @@ pub async fn manual_checkout(
         )
         .map_err(|e| e.to_string())?;
         if let Some(ln) = locker_num {
-            let _ = conn.execute(
-                "UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', last_released_at = datetime('now','localtime') WHERE number = ?1",
-                params![ln],
-            );
+            release_locker_if_unused(&conn, &state.session_date, ln);
         }
         if let Some(slot) = temp_slot {
             let mut stmt = conn
@@ -696,13 +758,28 @@ pub async fn create_drop_in(
 
         let locker_num = if input.assign_locker {
             if let Some(m) = input.manual_locker_number {
-                let _ = conn.execute(
-                    "UPDATE lockers SET status = 'occupied', current_member_id = NULL, current_guest_name = ?1, assigned_at = datetime('now','localtime') WHERE number = ?2",
-                    params![guest, m],
-                );
+                let in_use: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM checkins WHERE status = 'inside' AND checkin_date >= ?1 AND locker_number = ?2",
+                        params![&state.session_date, m],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if in_use > 0 {
+                    return Err(format!("کمد شماره {m} در حال حاضر در اختیار شخص دیگری است"));
+                }
+                let updated = conn
+                    .execute(
+                        "UPDATE lockers SET status = 'occupied', current_member_id = NULL, current_guest_name = ?1, assigned_at = datetime('now','localtime') WHERE number = ?2 AND status = 'free'",
+                        params![guest, m],
+                    )
+                    .unwrap_or(0);
+                if updated == 0 {
+                    return Err(format!("کمد شماره {m} آزاد نیست"));
+                }
                 Some(m)
             } else {
-                allocate_locker(&conn, "circular", None, &guest)
+                allocate_locker(&conn, &state.session_date, "circular", None, &guest)
             }
         } else {
             None
@@ -759,38 +836,37 @@ pub async fn create_drop_in(
 #[tauri::command]
 pub fn end_sans_checkout_all(state: State<'_, DbState>, sans_id: Option<i64>) -> Result<i64, String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
-    let today = today_str();
     let now_t = now_time_str();
 
     let count = if let Some(sid) = sans_id {
         let mut stmt = conn
-            .prepare("SELECT id, locker_number FROM checkins WHERE checkin_date = ?1 AND status = 'inside' AND sans_id = ?2")
+            .prepare("SELECT id, locker_number FROM checkins WHERE checkin_date >= ?1 AND status = 'inside' AND sans_id = ?2")
             .map_err(|e| e.to_string())?;
         let rows: Vec<(i64, Option<i64>)> = stmt
-            .query_map(params![today, sid], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map(params![&state.session_date, sid], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(|e| e.to_string())?
             .flatten()
             .collect();
         for (cid, lnum) in &rows {
             let _ = conn.execute("UPDATE checkins SET exit_time = ?1, status = 'exited' WHERE id = ?2", params![now_t, cid]);
             if let Some(ln) = lnum {
-                let _ = conn.execute("UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', last_released_at = datetime('now','localtime') WHERE number = ?1", params![ln]);
+                release_locker_if_unused(&conn, &state.session_date, *ln);
             }
         }
         rows.len() as i64
     } else {
         let mut stmt = conn
-            .prepare("SELECT id, locker_number FROM checkins WHERE checkin_date = ?1 AND status = 'inside'")
+            .prepare("SELECT id, locker_number FROM checkins WHERE checkin_date >= ?1 AND status = 'inside'")
             .map_err(|e| e.to_string())?;
         let rows: Vec<(i64, Option<i64>)> = stmt
-            .query_map(params![today], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map(params![&state.session_date], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(|e| e.to_string())?
             .flatten()
             .collect();
         for (cid, lnum) in &rows {
             let _ = conn.execute("UPDATE checkins SET exit_time = ?1, status = 'exited' WHERE id = ?2", params![now_t, cid]);
             if let Some(ln) = lnum {
-                let _ = conn.execute("UPDATE lockers SET status = 'free', current_member_id = NULL, current_guest_name = '', last_released_at = datetime('now','localtime') WHERE number = ?1", params![ln]);
+                release_locker_if_unused(&conn, &state.session_date, *ln);
             }
         }
         rows.len() as i64
@@ -814,7 +890,7 @@ pub async fn manual_checkin(
         let today = today_str();
         let now_t = now_time_str();
         let already: i64 = conn
-            .query_row("SELECT COUNT(*) FROM checkins WHERE member_id = ?1 AND checkin_date = ?2 AND status = 'inside'", params![member_id, today], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM checkins WHERE member_id = ?1 AND checkin_date >= ?2 AND status = 'inside'", params![member_id, &state.session_date], |r| r.get(0))
             .unwrap_or(0);
         if already > 0 {
             return Err("این عضو هم‌اکنون داخل باشگاه است".to_string());
@@ -834,7 +910,7 @@ pub async fn manual_checkin(
         let behavior: Value = serde_json::from_str(&behavior_str).unwrap_or_default();
         let locker_algo = behavior["locker_algorithm"].as_str().unwrap_or("circular");
 
-        let locker_num = allocate_locker(&conn, locker_algo, Some(member_id), "");
+        let locker_num = allocate_locker(&conn, &state.session_date, locker_algo, Some(member_id), "");
         let valid_sub = sub.filter(|s| s.2 >= today && s.3 > 0);
         let m = if let Some(s) = valid_sub {
             let new_rem = (s.3 - 1).max(0);

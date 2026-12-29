@@ -129,10 +129,11 @@ pub fn run_legacy_import(conn: &mut Connection, json_path: &Path) -> Result<Stri
         }
     }
 
-    // 6. Import ONLY currently active subscriptions into Migration Plans (ZERO Mali / transactions!)
+    // 6. Import active subscriptions AND expired subscriptions that still have remaining sessions (ZERO Mali / transactions!)
     let mut sub_count = 0usize;
     let mut migrated_members: std::collections::HashSet<i64> = std::collections::HashSet::new();
     if let Some(subs) = data["subscriptions"].as_array() {
+        // First pass: currently valid active subscriptions
         for s in subs {
             let sid_legacy = s["Id"].as_i64().unwrap_or(0);
             let pid = s["PeopleId"].as_i64().unwrap_or(0);
@@ -140,6 +141,33 @@ pub fn run_legacy_import(conn: &mut Connection, json_path: &Path) -> Result<Stri
             let end_d = s["EndDate"].as_str().unwrap_or("");
             let rem = s["RemainSession"].as_i64().unwrap_or(0);
             if end_d < today.as_str() || rem <= 0 { continue; }
+            if let Some((nid, gender)) = legacy_to_new.get(&pid) {
+                if migrated_members.contains(nid) { continue; }
+                let (sans_id, plan_id, plan_title) = if gender == "female" {
+                    (banovan_sans_id, banovan_plan_id, "انتقالی بانوان")
+                } else {
+                    (mardone_sans_id, mardone_plan_id, "انتقالی آقایان")
+                };
+                let _ = tx.execute(
+                    "INSERT INTO subscriptions (legacy_id, member_id, sans_id, plan_id, plan_title, sub_type,
+                     start_date, end_date, total_sessions, remaining_sessions, plan_price, card_fee, program_fee,
+                     discount, total_price, paid_total, debt_amount, has_program, is_active, status)
+                     VALUES (?1,?2,?3,?4,?5,'new',?6,?7,?8,?8,0,0,0,0,0,0,0,0,1,'active')
+                     ON CONFLICT(legacy_id) DO NOTHING",
+                    params![sid_legacy, nid, sans_id, plan_id, plan_title, start_d, end_d, rem],
+                );
+                migrated_members.insert(*nid);
+                sub_count += 1;
+            }
+        }
+        // Second pass: expired subscriptions that still have remaining sessions ("jalase sokhte")
+        for s in subs {
+            let sid_legacy = s["Id"].as_i64().unwrap_or(0);
+            let pid = s["PeopleId"].as_i64().unwrap_or(0);
+            let start_d = s["StartDate"].as_str().unwrap_or(&today);
+            let end_d = s["EndDate"].as_str().unwrap_or("");
+            let rem = s["RemainSession"].as_i64().unwrap_or(0);
+            if end_d >= today.as_str() || rem <= 0 { continue; }
             if let Some((nid, gender)) = legacy_to_new.get(&pid) {
                 if migrated_members.contains(nid) { continue; }
                 let (sans_id, plan_id, plan_title) = if gender == "female" {
@@ -254,4 +282,174 @@ pub fn apply_style_template_on_conn(conn: &Connection) -> Result<(), String> {
 pub fn import_legacy_json(state: State<'_, DbState>, json_path: String) -> Result<String, String> {
     let mut conn = state.conn.lock().map_err(|e| e.to_string())?;
     run_legacy_import(&mut conn, Path::new(&json_path))
+}
+
+/// Auto-applies `expired_subs_patch.json` next to the executable (once per DB)
+/// to import members with expired-date subscriptions that still had remaining sessions ("jalase sokhte")
+/// without overwriting any existing active/renewed subscriptions or touching Mali data.
+pub fn auto_apply_expired_subs_patch(conn: &mut Connection) {
+    let already_done: String = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'patch_expired_subs_v1_done'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+    if already_done == "true" {
+        return;
+    }
+
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("expired_subs_patch.json"));
+        }
+    }
+    candidates.push(std::path::PathBuf::from("expired_subs_patch.json"));
+
+    let Some(patch_path) = candidates.into_iter().find(|p| p.exists()) else {
+        return;
+    };
+
+    match apply_expired_subs_patch_file(conn, &patch_path) {
+        Ok(msg) => println!("[auto-patch] {msg}"),
+        Err(err) => eprintln!("[auto-patch] expired_subs_patch failed: {err}"),
+    }
+}
+
+pub fn apply_expired_subs_patch_file(conn: &mut Connection, patch_path: &Path) -> Result<String, String> {
+    let raw = std::fs::read_to_string(patch_path)
+        .map_err(|e| format!("Failed to read patch file: {e}"))?;
+    let clean = raw.trim_start_matches('\u{feff}');
+    let entries: Vec<Value> = serde_json::from_str(clean)
+        .map_err(|e| format!("Invalid patch JSON: {e}"))?;
+
+    let (banovan_sans_id, banovan_plan_id): (i64, i64) = match conn.query_row(
+        "SELECT sans_id, id FROM plans WHERE title = 'انتقالی بانوان' ORDER BY id DESC LIMIT 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    ) {
+        Ok(v) => v,
+        Err(_) => {
+            apply_style_template_on_conn(conn)?;
+            conn.query_row(
+                "SELECT sans_id, id FROM plans WHERE title = 'انتقالی بانوان' ORDER BY id DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|_| "انتقالی بانوان یافت نشد".to_string())?
+        }
+    };
+
+    let (mardone_sans_id, mardone_plan_id): (i64, i64) = conn
+        .query_row(
+            "SELECT sans_id, id FROM plans WHERE title = 'انتقالی آقایان' ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| "انتقالی آقایان یافت نشد".to_string())?;
+
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let mut imported_subs = 0usize;
+    let mut created_members = 0usize;
+    let mut skipped_active = 0usize;
+
+    for item in &entries {
+        let lid = item["people_id"].as_i64().unwrap_or(0);
+        let sid_legacy = item["sub_id"].as_i64().unwrap_or(0);
+        let rem = item["remain_session"].as_i64().unwrap_or(0);
+        let start_d = item["start_date"].as_str().unwrap_or("");
+        let end_d = item["end_date"].as_str().unwrap_or("");
+        if lid <= 0 || sid_legacy <= 0 || rem <= 0 || end_d.is_empty() {
+            continue;
+        }
+
+        let gender_str = item["gender"].as_str().unwrap_or("male");
+
+        // Ensure member exists (never overwrite existing edited member)
+        let member_row: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT id, gender FROM members WHERE legacy_id = ?1 LIMIT 1",
+                params![lid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+
+        let (mid, gender) = if let Some(found) = member_row {
+            found
+        } else {
+            let fname = item["first_name"].as_str().unwrap_or("").trim();
+            let lname = item["last_name"].as_str().unwrap_or("").trim();
+            if fname.is_empty() && lname.is_empty() {
+                continue;
+            }
+            let melli = item["national_code"].as_str().unwrap_or("").trim();
+            let mobile = item["mobile"].as_str().unwrap_or("").trim();
+            let tel = item["home_phone"].as_str().unwrap_or("").trim();
+            let notes = item["notes"].as_str().unwrap_or("").trim();
+            let blocked = if item["is_blocked"].as_bool().unwrap_or(false) { 1 } else { 0 };
+            let vcard = 900_000 + lid;
+            let _ = tx.execute(
+                "INSERT OR IGNORE INTO members (legacy_id, virtual_card_id, first_name, last_name, national_code, mobile, home_phone, gender, notes, is_blocked)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                params![lid, vcard, fname, lname, melli, mobile, tel, gender_str, notes, blocked],
+            );
+            let Ok(nid) = tx.query_row("SELECT id FROM members WHERE legacy_id = ?1", params![lid], |r| r.get::<_, i64>(0)) else {
+                continue;
+            };
+            if let Some(cnum) = item["card_number"].as_i64() {
+                if cnum > 0 {
+                    let _ = tx.execute(
+                        "INSERT OR IGNORE INTO cards (card_number, member_id, is_active) VALUES (?1, ?2, 1)",
+                        params![cnum, nid],
+                    );
+                }
+            }
+            created_members += 1;
+            (nid, gender_str.to_string())
+        };
+
+        // Never disturb a member who already has an active subscription in the new app
+        let has_active: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM subscriptions WHERE member_id = ?1 AND COALESCE(status,'active') = 'active' AND sub_type != 'program_only'",
+                params![mid],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if has_active > 0 {
+            skipped_active += 1;
+            continue;
+        }
+
+        let (sans_id, plan_id, plan_title) = if gender == "female" {
+            (banovan_sans_id, banovan_plan_id, "انتقالی بانوان")
+        } else {
+            (mardone_sans_id, mardone_plan_id, "انتقالی آقایان")
+        };
+
+        let inserted = tx
+            .execute(
+                "INSERT INTO subscriptions (legacy_id, member_id, sans_id, plan_id, plan_title, sub_type,
+                 start_date, end_date, total_sessions, remaining_sessions, plan_price, card_fee, program_fee,
+                 discount, total_price, paid_total, debt_amount, has_program, is_active, status)
+                 VALUES (?1,?2,?3,?4,?5,'new',?6,?7,?8,?8,0,0,0,0,0,0,0,0,1,'active')
+                 ON CONFLICT(legacy_id) DO NOTHING",
+                params![sid_legacy, mid, sans_id, plan_id, plan_title, start_d, end_d, rem],
+            )
+            .unwrap_or(0);
+        if inserted > 0 {
+            imported_subs += 1;
+        }
+    }
+
+    let _ = tx.execute(
+        "INSERT INTO settings (key, value) VALUES ('patch_expired_subs_v1_done', 'true')
+         ON CONFLICT(key) DO UPDATE SET value = 'true'",
+        [],
+    );
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(format!(
+        "Imported {imported_subs} expired-session subscriptions (new members: {created_members}, skipped already-active: {skipped_active})"
+    ))
 }

@@ -60,6 +60,9 @@ pub fn run() {
                 std::process::exit(0);
             }
 
+            // Auto-import expired-session ("jalase sokhte") patch if bundled next to xro-gym.exe
+            commands::migrate::auto_apply_expired_subs_patch(&mut conn);
+
             let tcp_port: u16 = conn
                 .query_row("SELECT value FROM settings WHERE key = 'behavior'", [], |r| {
                     r.get::<_, String>(0)
