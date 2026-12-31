@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Coffee,
   CreditCard,
   Fingerprint,
@@ -23,6 +24,7 @@ import type {
   BuffetOrder,
   CheckinRow,
   FingerprintInfo,
+  Locker,
   Member,
   Plan,
   Sans,
@@ -41,6 +43,7 @@ interface Props {
   initialTab?: "info" | "subs" | "checkins" | "tx";
   devMode?: boolean;
   activeCheckinId?: number | null;
+  activeLockerNumber?: number | null;
   sansList: Sans[];
   plans: Plan[];
   bankCards: BankCard[];
@@ -59,6 +62,7 @@ export function MemberProfileModal({
   initialTab = "info",
   devMode = false,
   activeCheckinId,
+  activeLockerNumber,
   sansList,
   plans,
   bankCards,
@@ -73,6 +77,7 @@ export function MemberProfileModal({
   const [member, setMember] = useState<Member | null>(null);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
+  const [fatherName, setFatherName] = useState("");
   const [nationalCode, setNationalCode] = useState("");
   const [mobile, setMobile] = useState("");
   const [homePhone, setHomePhone] = useState("");
@@ -94,6 +99,9 @@ export function MemberProfileModal({
   const [checkins, setCheckins] = useState<CheckinRow[]>([]);
   const [txs, setTxs] = useState<Transaction[]>([]);
   const [saving, setSaving] = useState(false);
+  const [switchLockerOpen, setSwitchLockerOpen] = useState(false);
+  const [freeLockers, setFreeLockers] = useState<Locker[]>([]);
+  const [switchingLocker, setSwitchingLocker] = useState(false);
 
   const loadMember = async (id: number) => {
     const [m, fps, bOrders] = await Promise.all([
@@ -106,6 +114,7 @@ export function MemberProfileModal({
     setBuffetOrders(bOrders);
     setFirstName(m.first_name);
     setLastName(m.last_name);
+    setFatherName(m.father_name ?? "");
     setNationalCode(m.national_code);
     setMobile(m.mobile);
     setHomePhone(m.home_phone);
@@ -157,6 +166,8 @@ export function MemberProfileModal({
   const submitInfo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firstName.trim()) return onToast("نام عضو الزامی است");
+    if ((ff.father_name ?? "optional") === "required" && !fatherName.trim())
+      return onToast("نام پدر الزامی است");
     if (ff.mobile === "required" && !mobile.trim()) return onToast("شماره تماس الزامی است");
     if (ff.national_code === "required" && !nationalCode.trim())
       return onToast("کد ملی الزامی است");
@@ -168,6 +179,7 @@ export function MemberProfileModal({
         id: member?.id ?? null,
         first_name: firstName,
         last_name: lastName,
+        father_name: fatherName,
         national_code: nationalCode,
         mobile,
         home_phone: homePhone,
@@ -280,18 +292,32 @@ export function MemberProfileModal({
             {member && (
               <>
                 {activeCheckinId ? (
-                  <button
-                    onClick={async () => {
-                      await api.manualCheckout(activeCheckinId);
-                      onToast(`خروج دستی ${member.first_name} ثبت شد و کمد آزاد گردید`);
-                      onSaved();
-                      onClose();
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 transition"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    خروج دستی
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const all = await api.listLockers();
+                        setFreeLockers(all.filter((l) => l.status === "free"));
+                        setSwitchLockerOpen(true);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-300 text-xs font-bold flex items-center gap-1.5 transition"
+                    >
+                      <ArrowLeftRight className="w-4 h-4" />
+                      تعویض کمد{activeLockerNumber ? ` (${activeLockerNumber})` : ""}
+                    </button>
+                    <button
+                      onClick={async () => {
+                        await api.manualCheckout(activeCheckinId);
+                        onToast(`خروج دستی ${member.first_name} ثبت شد و کمد آزاد گردید`);
+                        onSaved();
+                        onClose();
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 transition"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      خروج دستی
+                    </button>
+                  </>
                 ) : (
                   <button
                     onClick={async () => {
@@ -509,6 +535,22 @@ export function MemberProfileModal({
                     className="w-full rounded-xl border border-[#1a2e4d] px-3.5 py-2.5 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 outline-none"
                   />
                 </div>
+
+                {(ff.father_name ?? "optional") !== "hidden" && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      نام پدر{" "}
+                      {(ff.father_name ?? "optional") === "required" && (
+                        <span className="text-rose-500">*</span>
+                      )}
+                    </label>
+                    <input
+                      value={fatherName}
+                      onChange={(e) => setFatherName(e.target.value)}
+                      className="w-full rounded-xl border border-[#1a2e4d] px-3.5 py-2.5 text-sm focus:border-sky-500 outline-none"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">جنسیت</label>
@@ -833,6 +875,77 @@ export function MemberProfileModal({
           )}
         </div>
       </div>
+
+      {switchLockerOpen && member && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-[#0c1728] border border-sky-500/45 shadow-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-extrabold text-base text-sky-300 flex items-center gap-2">
+                  <ArrowLeftRight className="w-4 h-4" />
+                  تعویض کمد — {member.first_name} {member.last_name}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  کمد فعلی:{" "}
+                  <strong className="text-slate-100">
+                    {activeLockerNumber ? `شماره ${activeLockerNumber}` : "بدون کمد"}
+                  </strong>{" "}
+                  • یکی از کمدهای آزاد زیر را انتخاب کنید:
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSwitchLockerOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-[#132440] text-slate-400"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {freeLockers.length === 0 ? (
+              <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-4 text-center text-sm text-rose-300 font-semibold">
+                در حال حاضر هیچ کمد آزادی وجود ندارد
+              </div>
+            ) : (
+              <div className="grid grid-cols-5 sm:grid-cols-6 gap-2 max-h-72 overflow-y-auto p-1">
+                {freeLockers.map((l) => (
+                  <button
+                    key={l.number}
+                    type="button"
+                    disabled={switchingLocker}
+                    onClick={async () => {
+                      setSwitchingLocker(true);
+                      try {
+                        const msg = await api.switchMemberLocker(member.id, l.number);
+                        onToast(msg);
+                        setSwitchLockerOpen(false);
+                        onSaved();
+                      } catch (err) {
+                        onToast(String(err));
+                      } finally {
+                        setSwitchingLocker(false);
+                      }
+                    }}
+                    className="py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 font-extrabold text-sm transition disabled:opacity-50"
+                  >
+                    {l.number}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setSwitchLockerOpen(false)}
+                className="px-4 py-2 rounded-xl bg-[#132440] hover:bg-[#1c3359] text-slate-200 font-bold text-xs"
+              >
+                بستن
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

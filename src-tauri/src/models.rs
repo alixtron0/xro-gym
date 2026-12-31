@@ -7,6 +7,8 @@ pub struct Member {
     pub virtual_card_id: Option<i64>,
     pub first_name: String,
     pub last_name: String,
+    #[serde(default)]
+    pub father_name: String,
     pub national_code: String,
     pub mobile: String,
     pub home_phone: String,
@@ -54,6 +56,8 @@ pub struct MemberInput {
     pub id: Option<i64>,
     pub first_name: String,
     pub last_name: String,
+    #[serde(default)]
+    pub father_name: String,
     pub national_code: String,
     pub mobile: String,
     pub home_phone: String,

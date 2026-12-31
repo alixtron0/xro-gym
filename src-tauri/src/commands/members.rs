@@ -17,7 +17,7 @@ pub fn query_member_by_id(conn: &Connection, member_id: i64) -> Result<Member, S
     let today = today_str();
     conn.query_row(
         "SELECT m.id, m.legacy_id, m.virtual_card_id, m.first_name, m.last_name,
-                m.national_code, m.mobile, m.home_phone, m.gender, m.birth_date,
+                COALESCE(m.father_name, ''), m.national_code, m.mobile, m.home_phone, m.gender, m.birth_date,
                 m.photo_base64, m.notes, m.is_active, m.is_blocked, COALESCE(m.is_dev, 0), m.created_at,
                 (SELECT c.card_number FROM cards c WHERE c.member_id = m.id AND c.is_active = 1 LIMIT 1),
                 (SELECT COUNT(*) FROM fingerprints f WHERE f.member_id = m.id AND f.is_active = 1),
@@ -36,23 +36,24 @@ pub fn query_member_by_id(conn: &Connection, member_id: i64) -> Result<Member, S
                 virtual_card_id: r.get(2)?,
                 first_name: r.get(3)?,
                 last_name: r.get(4)?,
-                national_code: r.get(5)?,
-                mobile: r.get(6)?,
-                home_phone: r.get(7)?,
-                gender: r.get(8)?,
-                birth_date: r.get(9)?,
-                photo_base64: r.get(10)?,
-                notes: r.get(11)?,
-                is_active: r.get::<_, i64>(12)? != 0,
-                is_blocked: r.get::<_, i64>(13)? != 0,
-                is_dev: r.get::<_, i64>(14)? != 0,
-                created_at: r.get(15)?,
-                card_number: r.get(16)?,
-                finger_count: r.get(17)?,
-                total_debt: r.get(18)?,
-                active_sub_end: r.get(19)?,
-                active_sub_sessions: r.get(20)?,
-                active_sans_title: r.get(21)?,
+                father_name: r.get(5)?,
+                national_code: r.get(6)?,
+                mobile: r.get(7)?,
+                home_phone: r.get(8)?,
+                gender: r.get(9)?,
+                birth_date: r.get(10)?,
+                photo_base64: r.get(11)?,
+                notes: r.get(12)?,
+                is_active: r.get::<_, i64>(13)? != 0,
+                is_blocked: r.get::<_, i64>(14)? != 0,
+                is_dev: r.get::<_, i64>(15)? != 0,
+                created_at: r.get(16)?,
+                card_number: r.get(17)?,
+                finger_count: r.get(18)?,
+                total_debt: r.get(19)?,
+                active_sub_end: r.get(20)?,
+                active_sub_sessions: r.get(21)?,
+                active_sans_title: r.get(22)?,
             })
         },
     )
@@ -84,7 +85,7 @@ pub fn list_members(
 
     let mut conds: Vec<String> = Vec::new();
     conds.push(
-        "(?1 = '' OR m.first_name LIKE ?2 OR m.last_name LIKE ?2
+        "(?1 = '' OR m.first_name LIKE ?2 OR m.last_name LIKE ?2 OR COALESCE(m.father_name, '') LIKE ?2
           OR (m.first_name || ' ' || m.last_name) LIKE ?2
           OR m.mobile LIKE ?2 OR m.home_phone LIKE ?2 OR m.national_code LIKE ?2
           OR CAST(m.id AS TEXT) = ?1
@@ -158,7 +159,7 @@ pub fn list_members(
 
     let data_sql = format!(
         "SELECT m.id, m.legacy_id, m.virtual_card_id, m.first_name, m.last_name,
-                m.national_code, m.mobile, m.home_phone, m.gender, m.birth_date,
+                COALESCE(m.father_name, ''), m.national_code, m.mobile, m.home_phone, m.gender, m.birth_date,
                 m.photo_base64, m.notes, m.is_active, m.is_blocked, COALESCE(m.is_dev, 0), m.created_at,
                 (SELECT c.card_number FROM cards c WHERE c.member_id = m.id AND c.is_active = 1 LIMIT 1) AS card_num,
                 (SELECT COUNT(*) FROM fingerprints f WHERE f.member_id = m.id AND f.is_active = 1) AS fp_cnt,
@@ -181,23 +182,24 @@ pub fn list_members(
                 virtual_card_id: r.get(2)?,
                 first_name: r.get(3)?,
                 last_name: r.get(4)?,
-                national_code: r.get(5)?,
-                mobile: r.get(6)?,
-                home_phone: r.get(7)?,
-                gender: r.get(8)?,
-                birth_date: r.get(9)?,
-                photo_base64: r.get(10)?,
-                notes: r.get(11)?,
-                is_active: r.get::<_, i64>(12)? != 0,
-                is_blocked: r.get::<_, i64>(13)? != 0,
-                is_dev: r.get::<_, i64>(14)? != 0,
-                created_at: r.get(15)?,
-                card_number: r.get(16)?,
-                finger_count: r.get(17)?,
-                total_debt: r.get(18)?,
-                active_sub_end: r.get(19)?,
-                active_sub_sessions: r.get(20)?,
-                active_sans_title: r.get(21)?,
+                father_name: r.get(5)?,
+                national_code: r.get(6)?,
+                mobile: r.get(7)?,
+                home_phone: r.get(8)?,
+                gender: r.get(9)?,
+                birth_date: r.get(10)?,
+                photo_base64: r.get(11)?,
+                notes: r.get(12)?,
+                is_active: r.get::<_, i64>(13)? != 0,
+                is_blocked: r.get::<_, i64>(14)? != 0,
+                is_dev: r.get::<_, i64>(15)? != 0,
+                created_at: r.get(16)?,
+                card_number: r.get(17)?,
+                finger_count: r.get(18)?,
+                total_debt: r.get(19)?,
+                active_sub_end: r.get(20)?,
+                active_sub_sessions: r.get(21)?,
+                active_sans_title: r.get(22)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -222,12 +224,13 @@ pub fn save_member(state: State<'_, DbState>, input: MemberInput) -> Result<Memb
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     let member_id = if let Some(id) = input.id {
         conn.execute(
-            "UPDATE members SET first_name=?1, last_name=?2, national_code=?3, mobile=?4,
-             home_phone=?5, gender=?6, birth_date=?7, photo_base64=?8, notes=?9,
-             is_blocked=?10, is_dev=?11, updated_at=datetime('now','localtime') WHERE id=?12",
+            "UPDATE members SET first_name=?1, last_name=?2, father_name=?3, national_code=?4, mobile=?5,
+             home_phone=?6, gender=?7, birth_date=?8, photo_base64=?9, notes=?10,
+             is_blocked=?11, is_dev=?12, updated_at=datetime('now','localtime') WHERE id=?13",
             params![
                 input.first_name.trim(),
                 input.last_name.trim(),
+                input.father_name.trim(),
                 input.national_code.trim(),
                 input.mobile.trim(),
                 input.home_phone.trim(),
@@ -244,11 +247,12 @@ pub fn save_member(state: State<'_, DbState>, input: MemberInput) -> Result<Memb
         id
     } else {
         conn.execute(
-            "INSERT INTO members (first_name, last_name, national_code, mobile, home_phone, gender, birth_date, photo_base64, notes, is_blocked, is_dev)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO members (first_name, last_name, father_name, national_code, mobile, home_phone, gender, birth_date, photo_base64, notes, is_blocked, is_dev)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 input.first_name.trim(),
                 input.last_name.trim(),
+                input.father_name.trim(),
                 input.national_code.trim(),
                 input.mobile.trim(),
                 input.home_phone.trim(),

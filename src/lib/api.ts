@@ -134,6 +134,10 @@ export const api = {
     isTutorialActive() ? Promise.resolve("ورود دستی آموزشی ثبت شد") : invoke<string>("manual_checkin", { memberId }),
   manualCheckout: (checkinId: number) =>
     isTutorialActive() ? Promise.resolve() : invoke<void>("manual_checkout", { checkinId }),
+  switchMemberLocker: (memberId: number, newLockerNumber: number) =>
+    isTutorialActive()
+      ? Promise.resolve(`کمد به شماره ${newLockerNumber} تغییر یافت (آموزشی)`)
+      : invoke<string>("switch_member_locker", { memberId, newLockerNumber }),
   createDropIn: (input: {
     guest_name: string;
     paid_pos: number;

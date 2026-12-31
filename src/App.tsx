@@ -733,6 +733,13 @@ export default function App() {
                 )?.id ?? null
               : null
           }
+          activeLockerNumber={
+            profileModal.memberId
+              ? checkins.find(
+                  (c) => c.member_id === profileModal.memberId && c.status === "inside"
+                )?.locker_number ?? null
+              : null
+          }
           sansList={sansList}
           plans={plans}
           bankCards={bankCards}

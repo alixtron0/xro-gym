@@ -931,6 +931,7 @@ export function SettingsPage({
               <h3 className="font-bold text-slate-100 text-sm">فیلدهای فرم ثبت‌نام</h3>
               {(
                 [
+                  ["father_name", "نام پدر"],
                   ["mobile", "شماره تماس"],
                   ["national_code", "کد ملی"],
                   ["home_phone", "شماره منزل"],
@@ -942,7 +943,7 @@ export function SettingsPage({
                   <span className="font-medium text-slate-200">{lbl}</span>
                   <Select
                     className="w-36"
-                    value={formFields[k]}
+                    value={formFields[k] ?? "optional"}
                     onChange={(v) =>
                       setFormFields({ ...formFields, [k]: v as FieldVisibility })
                     }

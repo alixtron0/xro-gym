@@ -108,6 +108,7 @@ pub fn run() {
             commands::checkins::list_today_checkins,
             commands::checkins::manual_checkin,
             commands::checkins::manual_checkout,
+            commands::checkins::switch_member_locker,
             commands::checkins::create_drop_in,
             commands::checkins::start_drop_in_finger_enroll,
             commands::checkins::end_sans_checkout_all,

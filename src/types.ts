@@ -4,6 +4,7 @@ export interface Member {
   virtual_card_id?: number | null;
   first_name: string;
   last_name: string;
+  father_name?: string;
   national_code: string;
   mobile: string;
   home_phone: string;
@@ -47,6 +48,7 @@ export interface MemberInput {
   id?: number | null;
   first_name: string;
   last_name: string;
+  father_name?: string;
   national_code: string;
   mobile: string;
   home_phone: string;
@@ -302,6 +304,7 @@ export interface SettingsMap {
     tcp_port: number;
   };
   form_fields: {
+    father_name?: FieldVisibility;
     national_code: FieldVisibility;
     mobile: FieldVisibility;
     home_phone: FieldVisibility;

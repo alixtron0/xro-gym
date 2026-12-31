@@ -40,6 +40,7 @@ pub fn init_db(db_path: &Path) -> Result<Connection, String> {
     let _ = conn.execute("ALTER TABLE sans ADD COLUMN thu_start_time TEXT NOT NULL DEFAULT ''", []);
     let _ = conn.execute("ALTER TABLE sans ADD COLUMN thu_end_time TEXT NOT NULL DEFAULT ''", []);
     let _ = conn.execute("ALTER TABLE members ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE members ADD COLUMN father_name TEXT DEFAULT ''", []);
 
     seed_defaults(&conn)?;
     reconcile_lockers(&conn);
@@ -148,7 +149,7 @@ fn seed_defaults(conn: &Connection) -> Result<(), String> {
         ),
         (
             "form_fields",
-            r#"{"national_code":"optional","mobile":"required","home_phone":"optional","birth_date":"hidden","photo":"optional","notes":"optional"}"#.to_string(),
+            r#"{"father_name":"optional","national_code":"optional","mobile":"required","home_phone":"optional","birth_date":"hidden","photo":"optional","notes":"optional"}"#.to_string(),
         ),
         (
             "security",

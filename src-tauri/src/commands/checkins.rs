@@ -1,5 +1,5 @@
 use crate::commands::members::query_member_by_id;
-use crate::commands::{now_hhmm, now_time_str, today_str};
+use crate::commands::{add_audit_log, now_hhmm, now_time_str, today_str};
 use crate::db::DbState;
 use crate::models::{CheckinRow, DropInInput, ScanOutcome};
 use crate::protocol::{
@@ -12,14 +12,42 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 use tauri::State;
 
+fn parse_hhmm_minutes(t: &str) -> Option<i32> {
+    let mut parts = t.trim().split(':');
+    let h: i32 = parts.next()?.parse().ok()?;
+    let m: i32 = parts.next()?.parse().ok()?;
+    if h == 24 && m == 0 {
+        return Some(1440);
+    }
+    if (0..=23).contains(&h) && (0..=59).contains(&m) {
+        Some(h * 60 + m)
+    } else {
+        None
+    }
+}
+
+/// Flexible sans time check: allows entering up to 45 minutes early (e.g. 07:30 for an 08:00 sans)
+/// and up to 15 minutes after the scheduled end time.
 fn time_in_range(now: &str, start: &str, end: &str) -> bool {
-    if end == "00:00" || end == "24:00" {
-        return now >= start;
+    let (Some(n), Some(s), Some(mut e)) = (
+        parse_hhmm_minutes(now),
+        parse_hhmm_minutes(start),
+        parse_hhmm_minutes(end),
+    ) else {
+        if end == "00:00" || end == "24:00" {
+            return now >= start;
+        }
+        return now >= start && now <= end;
+    };
+    if e == 0 {
+        e = 1440;
     }
-    if end < start {
-        return now >= start || now <= end;
+    let eff_start = (s - 45).max(0);
+    let eff_end = (e + 15).min(1440);
+    if e < s {
+        return n >= eff_start || n <= eff_end;
     }
-    now >= start && now <= end
+    n >= eff_start && n <= eff_end
 }
 
 fn allocate_locker(
@@ -285,7 +313,9 @@ pub async fn handle_scan(
             });
         }
 
-        // If scan is on locker sensor, just open their currently assigned locker!
+        // If scan is on locker sensor, open their currently assigned locker!
+        // Check lockers table first, then fallback to active 'inside' checkin so a member who entered
+        // and received a locker NEVER falsely gets "کمدی در دسترس نیست" (code 11).
         if dev_role == "locker" {
             let assigned: Option<i64> = conn
                 .query_row(
@@ -293,8 +323,30 @@ pub async fn handle_scan(
                     params![mid],
                     |r| r.get(0),
                 )
-                .ok();
+                .ok()
+                .or_else(|| {
+                    let from_checkin: Option<i64> = conn
+                        .query_row(
+                            "SELECT locker_number FROM checkins
+                             WHERE member_id = ?1 AND checkin_date >= ?2 AND status = 'inside' AND locker_number IS NOT NULL
+                             ORDER BY id DESC LIMIT 1",
+                            params![mid, &state.session_date],
+                            |r| r.get(0),
+                        )
+                        .ok();
+                    if let Some(ln) = from_checkin {
+                        // Self-heal lockers table if it drifted out of sync
+                        let _ = conn.execute(
+                            "UPDATE lockers SET status = 'occupied', current_member_id = ?1, current_guest_name = '' WHERE number = ?2 AND status = 'free'",
+                            params![mid, ln],
+                        );
+                    }
+                    from_checkin
+                });
             if let Some(ln) = assigned {
+                hub.log_line(&format!(
+                    "LOCKER-SCAN OK: member={mid} ({full_name}) card={card_or_finger_id} -> locker={ln}"
+                ));
                 packets_to_send.push((
                     dev_ip,
                     build_request_commod_packet(device_id as u16, ln as u16, card_or_finger_id as u32, 0),
@@ -311,6 +363,9 @@ pub async fn handle_scan(
                     message: format!("کمد {ln} برای {full_name} باز شد"),
                 });
             }
+            hub.log_line(&format!(
+                "LOCKER-SCAN MISS: member={mid} ({full_name}) card={card_or_finger_id} has no occupied locker or inside checkin"
+            ));
             packets_to_send.push((dev_ip, build_no_operation(device_id as u16, 11)));
             return Ok(ScanOutcome {
                 action: "no_locker".to_string(),
@@ -954,6 +1009,90 @@ pub async fn manual_checkin(
             None
         };
         (m, pkt)
+    };
+
+    if let Some((ip, pkt)) = locker_pkt {
+        let _ = hub.send_locker_command(&ip, pkt).await;
+    }
+    Ok(msg)
+}
+
+#[tauri::command]
+pub async fn switch_member_locker(
+    state: State<'_, DbState>,
+    hub: State<'_, SensorHub>,
+    member_id: i64,
+    new_locker_number: i64,
+) -> Result<String, String> {
+    let (msg, locker_pkt) = {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        let member = query_member_by_id(&conn, member_id)?;
+        let full_name = format!("{} {}", member.first_name, member.last_name).trim().to_string();
+
+        let (checkin_id, old_locker): (i64, Option<i64>) = conn
+            .query_row(
+                "SELECT id, locker_number FROM checkins
+                 WHERE member_id = ?1 AND checkin_date >= ?2 AND status = 'inside'
+                 ORDER BY id DESC LIMIT 1",
+                params![member_id, &state.session_date],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|_| "این عضو هم‌اکنون داخل باشگاه نیست".to_string())?;
+
+        if old_locker == Some(new_locker_number) {
+            return Err(format!("کمد {new_locker_number} همین الان در اختیار این عضو است"));
+        }
+
+        let in_use: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM checkins
+                 WHERE status = 'inside' AND checkin_date >= ?1 AND locker_number = ?2 AND id != ?3",
+                params![&state.session_date, new_locker_number, checkin_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if in_use > 0 {
+            return Err(format!("کمد شماره {new_locker_number} در اختیار شخص دیگری است"));
+        }
+
+        let updated = conn
+            .execute(
+                "UPDATE lockers
+                 SET status = 'occupied', current_member_id = ?1, current_guest_name = '', assigned_at = datetime('now','localtime')
+                 WHERE number = ?2 AND status = 'free'",
+                params![member_id, new_locker_number],
+            )
+            .unwrap_or(0);
+        if updated == 0 {
+            return Err(format!("کمد شماره {new_locker_number} آزاد نیست"));
+        }
+
+        conn.execute(
+            "UPDATE checkins SET locker_number = ?1 WHERE id = ?2",
+            params![new_locker_number, checkin_id],
+        )
+        .map_err(|e| e.to_string())?;
+
+        if let Some(old_ln) = old_locker {
+            release_locker_if_unused(&conn, &state.session_date, old_ln);
+        }
+
+        let desc = format!(
+            "تعویض کمد {full_name} از {} به کمد {new_locker_number}",
+            old_locker.map(|n| format!("کمد {n}")).unwrap_or_else(|| "بدون کمد".to_string())
+        );
+        add_audit_log(&conn, "manual_locker", Some(member_id), &full_name, &desc, "اپراتور");
+
+        let locker_dev: Option<(i64, String)> = conn
+            .query_row("SELECT id, ip FROM devices WHERE role = 'locker' AND is_enabled = 1 LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok();
+        let pkt = locker_dev.map(|(lid, lip)| {
+            (
+                lip,
+                build_request_commod_packet(lid as u16, new_locker_number as u16, 100_000_000, 0),
+            )
+        });
+        (format!("کمد {full_name} به شماره {new_locker_number} تغییر یافت"), pkt)
     };
 
     if let Some((ip, pkt)) = locker_pkt {

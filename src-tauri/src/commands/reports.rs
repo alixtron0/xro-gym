@@ -190,6 +190,7 @@ pub fn get_mali_report(
                 virtual_card_id: r.get(2)?,
                 first_name: r.get(3)?,
                 last_name: r.get(4)?,
+                father_name: String::new(),
                 national_code: r.get(5)?,
                 mobile: r.get(6)?,
                 home_phone: r.get(7)?,
